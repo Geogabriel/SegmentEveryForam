@@ -9,9 +9,12 @@ specimen; each visitor has a daily allowance of GPU time.
 
 Hugging Face sets `SPACE_ID` in a Space. When it is set, the app:
 
-- tells Keras to use CUDA (`KERAS_TORCH_DEVICE=cuda`) and loads the U-Net and
-  SAM 2.1 at startup, as ZeroGPU recommends. If that fails, they load on first
-  use instead, and the log says so;
+- builds SAM 2.1 on the CPU at startup and moves it with `.to("cuda")`, the
+  pattern ZeroGPU's CUDA emulation supports. Keras stays on the CPU in the main
+  process (`KERAS_TORCH_DEVICE=cpu`): it would create the U-Net's weights
+  directly on CUDA, which the emulation does not cover and which breaks CUDA
+  for every later GPU call. The U-Net is built on the real GPU inside the GPU
+  functions instead, with `keras.device("cuda")`;
 - runs the two GPU steps, `detect_specimens` (U-Net and SAM box prompts) and
   `sam_outline` (adding a missed specimen), as `@spaces.GPU` functions with
   60 s and 20 s limits;
@@ -65,10 +68,10 @@ To update the Space later, repeat steps 2 and 4.
 
 ## If something goes wrong
 
-- *"Loading the models at startup failed"* in the log, but segmentation works:
-  ZeroGPU's CUDA emulation did not accept a model at startup, so the models
-  load inside the GPU function. It works, but the first segmentation of each
-  worker is slower. Report the message so startup loading can be fixed.
+- *"Loading SAM at startup failed"* in the log: SAM then loads inside the GPU
+  function on first use. If segmentation then fails with `No CUDA GPUs are
+  available`, something touched the real CUDA driver at startup; the lines
+  above that message in the log name it.
 - *Segmentation stops with a time-out*: very large or crowded images may need
   more than 60 s; raise `duration` on `detect_specimens` in `web_app.py`.
 - *The build fails while installing SAM 2*: check the log for the error and the
