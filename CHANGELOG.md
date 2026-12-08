@@ -25,6 +25,12 @@ point, see the
 
 ### Changed
 
+- SAM 2 is installed from Meta's GitHub repository
+  (`SAM-2 @ git+https://github.com/facebookresearch/sam2.git`) in
+  `setup.py`, `requirements.txt` and both conda environment files. They used
+  to name the PyPI package `sam2`, which is a third-party copy rather than
+  Meta's. INSTALLATION.md shows how to replace it in an existing environment.
+  The CI installs PyTorch first and builds SAM 2 against it.
 - The package no longer imports TensorFlow when it is loaded; only the
   training and feature-extraction functions that use it import it. With the
   PyTorch backend, TensorFlow need not be installed to segment images, and

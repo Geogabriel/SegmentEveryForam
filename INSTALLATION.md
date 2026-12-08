@@ -266,6 +266,16 @@ python -c "import torch; import tensorflow as tf; import sam2; print('PyTorch:',
 
 
 
+**SAM 2 comes from Meta's GitHub repository.** The environment files install it from <https://github.com/facebookresearch/sam2>. Do not install the PyPI package called `sam2`: it is a third-party copy, not Meta's. To check which one you have, run `pip show SAM-2`; Meta's package shows `Home-page: https://github.com/facebookresearch/sam2`. Environments created from older versions of these files have the PyPI copy; replace it with:
+
+```bat
+pip uninstall -y sam2
+set SAM2_BUILD_CUDA=0
+pip install --no-build-isolation "SAM-2 @ git+https://github.com/facebookresearch/sam2.git"
+```
+
+On macOS or Linux, use `export SAM2_BUILD_CUDA=0` instead of `set`. `--no-build-isolation` builds SAM 2 against the PyTorch already in the environment, and `SAM2_BUILD_CUDA=0` skips an optional CUDA extension that SegmentEveryForam does not need.
+
 TensorFlow may display informational messages when it starts. These messages do not necessarily indicate an installation problem. Look for an actual Python error or traceback.
 
 ## Download the SAM 2.1 checkpoint
