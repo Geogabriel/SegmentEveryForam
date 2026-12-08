@@ -14,6 +14,8 @@ point, see the
 
 ### Added
 
+- `tools/benchmark_unet_tiles.py` times `predict_image` at several tile batch
+  sizes and checks that they all give the same prediction.
 - `tools/compare_sam_sizes.py` runs the box-prompt workflow with SAM 2.1
   tiny, small, base+ and large on the same images and compares each size with
   large: matched specimens, outline IoU, % differences in area, equivalent
@@ -59,6 +61,13 @@ point, see the
 
 ### Changed
 
+- `predict_image` sends the U-Net tiles to the model in batches
+  (`batch_size`, default 16) instead of one call per tile. On a Colab T4 the
+  U-Net step for a 1936 x 1460 image went from 6.6 s to 2.9 s; with the
+  TensorFlow backend on CPU from about 18 s to 7.7 s. The tiles, their order
+  and their blending are unchanged, so predictions match the one-tile loop
+  (exactly on CPU; to within 0.000005 on a GPU, with every pixel's class the
+  same).
 - **Z** in the `ForamPlot` editor now undoes the most recent add, delete or
   merge, and can be pressed repeatedly. Before, it only removed the most
   recently added mask, so a deleted or merged mask could not be restored.

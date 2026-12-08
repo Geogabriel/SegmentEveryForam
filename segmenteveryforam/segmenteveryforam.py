@@ -75,7 +75,7 @@ def predict_image_tile(im_tile, model):
     return im_tile_pred
 
 
-def predict_image(image, model, I, batch_size=32):
+def predict_image(image, model, I, batch_size=16):
     """
     Semantic segmentation of the entire image using a Unet model.
 
@@ -90,7 +90,7 @@ def predict_image(image, model, I, batch_size=32):
         Keras model used for semantic segmentation.
     I : int
         Size of the square-shaped image tiles in pixels.
-    batch_size : int, default 32
+    batch_size : int, default 16
         Number of tiles sent to the model at once. Larger batches are faster
         on a GPU but use more memory; 1 predicts tiles one at a time. The
         result does not depend on it, apart from floating-point rounding.
@@ -149,7 +149,7 @@ def predict_image(image, model, I, batch_size=32):
     for start in trange(0, len(tiles), batch_size):
         chunk = tiles[start : start + batch_size]
         batch = np.stack([image[rows, cols, :] / 255.0 for rows, cols, _ in chunk])
-        predictions = model.predict(batch, batch_size=len(chunk), verbose=0)
+        predictions = model.predict(batch, verbose=0)
         predictions = scipy_softmax(predictions, axis=-1)  # convert logits to probabilities
         for (rows, cols, weight), tile_pred in zip(chunk, predictions):
             for layer in range(3):
