@@ -333,6 +333,13 @@ jupyter lab
 
 JupyterLab should open in your web browser.
 
+**Keras backend.** The workflow notebook picks Keras's backend itself and prints it in its first code cell. With a GPU it uses PyTorch. On a computer without a GPU it uses TensorFlow, which runs the U-Net about 2.5 times faster on a CPU (for example 4.7 s instead of 12 s for a 1936 × 1460 image on a laptop). The segmentation results are the same either way. To choose the backend yourself, set it before starting JupyterLab, for example:
+
+```bat
+set KERAS_BACKEND=torch
+jupyter lab
+```
+
 
 
 \## 9. Open the SegmentEveryForam Workflow

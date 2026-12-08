@@ -10,7 +10,7 @@ SegmentEveryForam was created from
 point, see the
 [Segmenteverygrain changelog](https://github.com/zsylvester/segmenteverygrain/blob/main/CHANGELOG.md).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-08
 
 ### Added
 
@@ -61,6 +61,12 @@ point, see the
 
 ### Changed
 
+- The workflow notebook chooses Keras's backend itself: PyTorch with a GPU
+  (CUDA or Apple MPS), and TensorFlow on a CPU-only computer when it is
+  installed, since it runs the U-Net about 2.5 times faster there (4.7 s
+  instead of 12 s for a 1936 x 1460 image on a laptop). Results are the same
+  with either backend; setting `KERAS_BACKEND` before starting Jupyter still
+  overrides the choice.
 - `predict_image` sends the U-Net tiles to the model in batches
   (`batch_size`, default 16) instead of one call per tile. On a Colab T4 the
   U-Net step for a 1936 x 1460 image went from 6.6 s to 2.9 s; with the
@@ -195,5 +201,6 @@ First release of SegmentEveryForam.
 - The Segmenteverygrain JOSS paper sources (`paper/`) and the workflow that
   built them. The paper is cited in the README and `CITATION.cff`.
 
+[0.3.0]: https://github.com/Geogabriel/SegmentEveryForam/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Geogabriel/SegmentEveryForam/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Geogabriel/SegmentEveryForam/releases/tag/v0.1.0
