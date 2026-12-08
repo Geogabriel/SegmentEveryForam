@@ -12,17 +12,13 @@ point, see the
 
 ## [Unreleased]
 
-### Fixed
-
-- On a ZeroGPU Space, segmentation failed with `RuntimeError: No CUDA GPUs
-  are available`. Loading the Keras U-Net on CUDA at startup touched the real
-  CUDA driver, which the main process of a ZeroGPU Space does not have, and
-  that broke CUDA for every GPU call after it. Keras now stays on the CPU at
-  startup, SAM is moved to CUDA with `.to("cuda")`, and the U-Net is built on
-  the GPU inside the GPU functions.
-
 ### Added
 
+- The browser prototype has an **Add a specimen with a box** tool: click two
+  opposite corners of a box around a missed specimen, and SAM outlines what is
+  inside, as in the automatic segmentation. It helps when one click outlines
+  only one chamber; the one-click tool's message now points to it.
+- The README has a "Try it live" badge for the Hugging Face Space.
 - The browser prototype can run on a Hugging Face ZeroGPU Space. Its two GPU
   steps, `detect_specimens` (U-Net and SAM box prompts) and `sam_outline`
   (adding a missed specimen), are `@spaces.GPU` functions; inside a Space
@@ -44,6 +40,15 @@ point, see the
   training and feature-extraction functions that use it import it. With the
   PyTorch backend, TensorFlow need not be installed to segment images, and
   the package loads faster.
+
+### Fixed
+
+- On a ZeroGPU Space, segmentation failed with `RuntimeError: No CUDA GPUs
+  are available`. Loading the Keras U-Net on CUDA at startup touched the real
+  CUDA driver, which the main process of a ZeroGPU Space does not have, and
+  that broke CUDA for every GPU call after it. Keras now stays on the CPU at
+  startup, and both models are built on the GPU inside the GPU functions; at
+  startup the Space only downloads the checkpoints.
 
 ## [0.3.0] - 2026-12-08
 

@@ -56,6 +56,7 @@ SAM_CONFIG = "configs/sam2.1/sam2.1_hiera_l.yaml"
 COLORS = [(74, 222, 167), (255, 172, 80), (115, 173, 255), (234, 151, 226)]
 REVIEW = "Inspect masks"
 ADD = "Add a missed specimen"
+BOX = "Add a specimen with a box"
 REMOVE = "Remove a mask"
 CALIBRATE = "Mark scale-bar endpoints"
 # Example images, with their scale bars and (optionally) stored masks, so
@@ -114,16 +115,10 @@ def checkpoints():
 
 @lru_cache(maxsize=1)
 def sam_model():
-    """SAM 2.1 Large on CUDA.
-
-    On a ZeroGPU Space it is built on the CPU and moved with .to("cuda") at
-    startup, the pattern ZeroGPU's CUDA emulation supports.
-    """
+    """SAM 2.1 Large on CUDA. On a ZeroGPU Space, call it only inside a GPU function."""
     from sam2.build_sam import build_sam2
 
     _, sam_path = checkpoints()
-    if ON_SPACE:
-        return build_sam2(SAM_CONFIG, str(sam_path), device="cpu").to("cuda")
     return build_sam2(SAM_CONFIG, str(sam_path), device="cuda")
 
 
@@ -159,6 +154,20 @@ def detect_specimens(image):
         found, prediction, boxes = sef.predict_with_box_prompts(image, unet, sam)
     prediction = (np.clip(prediction, 0, 1) * 255).astype(np.uint8)  # 8-bit saves memory
     return found, prediction, np.asarray(boxes, dtype=np.float32).reshape(-1, 4)
+
+
+@gpu(duration=20)
+def sam_box_outline(image, box):
+    """Ask SAM for the outline of the specimen inside a box (x0, y0, x1, y1)."""
+    from sam2.sam2_image_predictor import SAM2ImagePredictor
+    from segmenteveryforam.interactions import predict_from_prompts
+
+    predictor = SAM2ImagePredictor(sam_model())
+    predictor.set_image(image)
+    sx, sy = predict_from_prompts(predictor, box=list(box))
+    if sx is None:
+        return np.empty(0), np.empty(0)
+    return np.asarray(sx, dtype=float), np.asarray(sy, dtype=float)
 
 
 @gpu(duration=20)
@@ -210,6 +219,12 @@ def review_image(session):
     radius = 5 * unit
     for x, y in points:
         draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill="yellow", outline="black", width=unit)
+    corner = session.get("box_start")
+    if corner:  # first corner of a box being drawn
+        x, y = corner
+        arm = 14 * unit
+        draw.line((x - arm, y, x + arm, y), fill="cyan", width=2 * unit)
+        draw.line((x, y - arm, x, y + arm), fill="cyan", width=2 * unit)
     return canvas
 
 
@@ -468,6 +483,10 @@ def edit(session, mode, scale_um=None, pixels_per_meter=None, event: gr.SelectDa
     if not (0 <= x < image.shape[1] and 0 <= y < image.shape[0]):
         return skip
     polygons = session["polygons"]
+    if mode != BOX:
+        session["box_start"] = None
+    if mode == BOX:
+        return add_with_box(session, x, y, scale_um, pixels_per_meter)
     if mode == REVIEW:
         from shapely.geometry import Point
 
@@ -504,7 +523,7 @@ def edit(session, mode, scale_um=None, pixels_per_meter=None, event: gr.SelectDa
                 raise gr.Error("Click an unmasked specimen to add it.")
             sx, sy = sam_outline(image, x, y)
             if len(sx) < 3:
-                raise gr.Error("SAM did not find a specimen at that point.")
+                raise gr.Error("SAM did not find a specimen at that point. Try the box tool instead.")
             polygon = Polygon(zip(sx, sy)).buffer(0)
             if polygon.geom_type == "MultiPolygon":
                 polygon = max(polygon.geoms, key=lambda part: part.area)
@@ -512,7 +531,39 @@ def edit(session, mode, scale_um=None, pixels_per_meter=None, event: gr.SelectDa
                 raise gr.Error("SAM did not find a specimen containing that point.")
             remember(session)
             polygons.append(polygon)
+            status = (f"{len(polygons)} specimens in the current review. If SAM outlined only part of "
+                      f"the specimen, click Undo last edit and use \"{BOX}\".")
+            return session, review_image(session), None, status, measurement_table(
+                session, scale_um, pixels_per_meter)
         status = f"{len(polygons)} specimens in the current review."
+    return session, review_image(session), None, status, measurement_table(session, scale_um, pixels_per_meter)
+
+
+def add_with_box(session, x, y, scale_um=None, pixels_per_meter=None):
+    """First click: one corner of the box. Second click: the opposite corner, then SAM."""
+    start = session.get("box_start")
+    if start is None:
+        session["box_start"] = (x, y)
+        return (session, review_image(session), gr.skip(),
+                "Now click the opposite corner of a box around the specimen.", gr.skip())
+    session["box_start"] = None
+    x0, x1 = sorted((start[0], x))
+    y0, y1 = sorted((start[1], y))
+    if x1 - x0 < 5 or y1 - y0 < 5:
+        raise gr.Error("Draw a larger box: click one corner, then the opposite corner.")
+    from shapely.geometry import Polygon, box
+
+    sx, sy = sam_box_outline(session["image"], (x0, y0, x1, y1))
+    if len(sx) < 3:
+        raise gr.Error("SAM did not find a specimen in that box.")
+    polygon = Polygon(zip(sx, sy)).buffer(0)
+    if polygon.geom_type == "MultiPolygon":
+        polygon = max(polygon.geoms, key=lambda part: part.area)
+    if polygon.geom_type != "Polygon" or polygon.is_empty or not polygon.intersects(box(x0, y0, x1, y1)):
+        raise gr.Error("SAM did not find a specimen in that box.")
+    remember(session)
+    session["polygons"].append(polygon)
+    status = f"Added specimen {len(session['polygons'])}. {len(session['polygons'])} specimens in the current review."
     return session, review_image(session), None, status, measurement_table(session, scale_um, pixels_per_meter)
 
 
@@ -624,7 +675,7 @@ def build_app():
                     example_picker = gr.Examples(
                         [[str(EXAMPLES_DIR / name)] for name in examples], [example_image],
                         label="Or try an example (click a picture)", examples_per_page=len(examples))
-                mode = gr.Radio([REVIEW, ADD, REMOVE, CALIBRATE], value=REVIEW, label="Review tool")
+                mode = gr.Radio([REVIEW, ADD, BOX, REMOVE, CALIBRATE], value=REVIEW, label="Review tool")
                 undo_button = gr.Button("Undo last edit")
                 scale = gr.Number(label="Printed scale-bar length (µm)", value=None)
                 known = gr.Number(label="Known calibration (pixels per meter, optional override)", value=None)
@@ -670,12 +721,14 @@ def build_app():
 
 if __name__ == "__main__":
     if ON_SPACE:
-        # Download both checkpoints and put SAM on "cuda" at startup, as ZeroGPU
-        # recommends. The U-Net is built inside the GPU functions (see ON_SPACE).
+        # Download both checkpoints at startup, so no visitor waits for them. The
+        # models themselves are built inside the GPU functions: building SAM 2 in
+        # the main process fails under ZeroGPU's CUDA emulation (part of it picks
+        # its device itself), and Keras must not touch CUDA there (see ON_SPACE).
         try:
-            sam_model()
+            checkpoints()
         except Exception as error:  # pragma: no cover - only on Hugging Face
-            print(f"Loading SAM at startup failed ({error}); it will load on first use.")
+            print(f"Downloading the checkpoints at startup failed ({error}); they will download on first use.")
         build_app().launch(max_file_size="50mb")  # Hugging Face sets the address and port
     else:
         build_app().launch(server_name="127.0.0.1", share=False, max_file_size="50mb")
