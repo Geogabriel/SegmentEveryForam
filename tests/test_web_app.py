@@ -317,3 +317,42 @@ class TestGpuFunctions(unittest.TestCase):
         self.assertIn('dropped 1 small mask', status)
         self.assertEqual(session['detection']['dropped'], 1)
         web_app.clear_session(session)
+
+
+class TestBoxTool(unittest.TestCase):
+
+    def setUp(self):
+        self.session = {'image': np.zeros((200, 200, 3), dtype=np.uint8), 'name': 'x.png',
+                        'polygons': [shapely.box(0, 0, 20, 20)], 'points': [], 'history': [],
+                        'selected': None, 'directory': None}
+        circle = shapely.Point(100, 100).buffer(30)
+        self.xs, self.ys = (np.asarray(v) for v in circle.exterior.xy)
+        self.calls = []
+        self.original = web_app.sam_box_outline
+        web_app.sam_box_outline = lambda image, box: self.calls.append(box) or (self.xs, self.ys)
+
+    def tearDown(self):
+        web_app.sam_box_outline = self.original
+
+    def test_two_clicks_add_a_specimen(self):
+        result = web_app.edit(self.session, web_app.BOX, None, None, click(60, 140))
+        self.assertEqual(self.session['box_start'], (60, 140))
+        self.assertIn('opposite corner', result[3])
+        self.assertEqual(self.session['history'], [])  # the first corner is not an edit
+        web_app.edit(self.session, web_app.BOX, None, None, click(140, 60))
+        self.assertEqual(self.calls, [(60, 60, 140, 140)])  # corners sorted into x0, y0, x1, y1
+        self.assertEqual(len(self.session['polygons']), 2)
+        self.assertIsNone(self.session['box_start'])
+        web_app.undo(self.session)
+        self.assertEqual(len(self.session['polygons']), 1)
+
+    def test_tiny_box_is_refused(self):
+        web_app.edit(self.session, web_app.BOX, None, None, click(50, 50))
+        with self.assertRaises(gr.Error):
+            web_app.edit(self.session, web_app.BOX, None, None, click(52, 51))
+        self.assertIsNone(self.session['box_start'])
+
+    def test_other_tools_cancel_a_half_drawn_box(self):
+        web_app.edit(self.session, web_app.BOX, None, None, click(50, 50))
+        web_app.edit(self.session, web_app.REVIEW, None, None, click(150, 150))
+        self.assertIsNone(self.session['box_start'])
