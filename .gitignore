@@ -143,3 +143,5 @@ notebooks/foram_morphometrics_outputs/
 notebooks/foram_average_measurement_outputs/
 notebooks/foram_figure_outputs/
 notebooks/foram_specimen_outputs/
+# Hugging Face Space files built by tools/build_space.py
+space_build/

@@ -19,6 +19,24 @@ from zipfile import is_zipfile
 # must happen before Keras is first imported.
 os.environ.setdefault("KERAS_BACKEND", "torch")
 
+# Hugging Face sets SPACE_ID inside a Space. On a ZeroGPU Space, models are put
+# on "cuda" at startup (PyTorch emulates CUDA outside GPU functions), so Keras
+# must also be told to use CUDA before it is imported.
+ON_SPACE = bool(os.environ.get("SPACE_ID"))
+if ON_SPACE:
+    os.environ.setdefault("KERAS_TORCH_DEVICE", "cuda")
+
+try:  # the `spaces` package exists on Hugging Face Spaces
+    import spaces
+
+    gpu = spaces.GPU  # no effect outside ZeroGPU
+except ImportError:
+    def gpu(*args, **kwargs):
+        """Stand-in for spaces.GPU outside Hugging Face: leaves the function unchanged."""
+        if len(args) == 1 and callable(args[0]) and not kwargs:
+            return args[0]
+        return lambda function: function
+
 import gradio as gr  # noqa: E402
 import numpy as np  # noqa: E402
 from PIL import Image, ImageDraw, ImageFont  # noqa: E402
@@ -75,7 +93,7 @@ MODEL_INFO = {}
 def models():
     import torch
 
-    if not torch.cuda.is_available():
+    if not torch.cuda.is_available() and not ON_SPACE:
         raise gr.Error("Run the app in an environment where PyTorch can access a CUDA GPU.")
 
     from sam2.build_sam import build_sam2
@@ -94,6 +112,32 @@ def models():
         sef.load_unet(unet_path),
         build_sam2(SAM_CONFIG, str(sam_path), device="cuda"),
     )
+
+
+@gpu(duration=60)
+def detect_specimens(image):
+    """Run the U-Net and SAM box prompts on one image (the GPU step of segmentation).
+
+    Returns plain arrays and polygons so a ZeroGPU worker can send them back.
+    """
+    import segmenteveryforam as sef
+
+    unet, sam = models()
+    found, prediction, boxes = sef.predict_with_box_prompts(image, unet, sam)
+    prediction = (np.clip(prediction, 0, 1) * 255).astype(np.uint8)  # 8-bit saves memory
+    return found, prediction, np.asarray(boxes, dtype=np.float32).reshape(-1, 4)
+
+
+@gpu(duration=20)
+def sam_outline(image, x, y):
+    """Ask SAM for the outline of the specimen under one clicked point."""
+    import segmenteveryforam as sef
+    from sam2.sam2_image_predictor import SAM2ImagePredictor
+
+    predictor = SAM2ImagePredictor(models()[1])
+    predictor.set_image(image)
+    sx, sy, _ = sef.one_point_prompt(x, y, image, predictor)
+    return np.asarray(sx, dtype=float), np.asarray(sy, dtype=float)
 
 
 def label_font(size):
@@ -254,12 +298,11 @@ def segment(path, previous, polygons=None, points=(), scale_um=None):
     started = time.perf_counter()
     image_sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
     if polygons is None:
-        unet, sam = models()
-        found, prediction, boxes = sef.predict_with_box_prompts(image, unet, sam)
+        found, prediction, boxes = detect_specimens(image)
         polygons, _, nested = sef.remove_nested_polygons(found)
-        # Kept for the segmentation-steps figure in the export (uint8 saves memory).
-        detection = {"prediction": (np.clip(prediction, 0, 1) * 255).astype(np.uint8),
-                     "boxes": boxes, "polygons": list(polygons), "dropped": len(nested)}
+        # Kept for the segmentation-steps figure in the export.
+        detection = {"prediction": prediction, "boxes": boxes, "polygons": list(polygons),
+                     "dropped": len(nested)}
         segmentation = {"source": "U-Net and SAM 2.1 box prompts", "masks_from_models": len(found),
                         "nested_masks_removed": len(nested)}
     else:
@@ -426,12 +469,7 @@ def edit(session, mode, scale_um=None, pixels_per_meter=None, event: gr.SelectDa
         else:
             if hits:
                 raise gr.Error("Click an unmasked specimen to add it.")
-            import segmenteveryforam as sef
-            from sam2.sam2_image_predictor import SAM2ImagePredictor
-
-            predictor = SAM2ImagePredictor(models()[1])
-            predictor.set_image(image)
-            sx, sy, _ = sef.one_point_prompt(x, y, image, predictor)
+            sx, sy = sam_outline(image, x, y)
             if len(sx) < 3:
                 raise gr.Error("SAM did not find a specimen at that point.")
             polygon = Polygon(zip(sx, sy)).buffer(0)
@@ -598,4 +636,13 @@ def build_app():
 
 
 if __name__ == "__main__":
-    build_app().launch(server_name="127.0.0.1", share=False, max_file_size="50mb")
+    if ON_SPACE:
+        # ZeroGPU wants models on "cuda" at startup, not inside GPU functions.
+        # If that fails, they load on first use inside the GPU function instead.
+        try:
+            models()
+        except Exception as error:  # pragma: no cover - only on Hugging Face
+            print(f"Loading the models at startup failed ({error}); they will load on first use.")
+        build_app().launch(max_file_size="50mb")  # Hugging Face sets the address and port
+    else:
+        build_app().launch(server_name="127.0.0.1", share=False, max_file_size="50mb")

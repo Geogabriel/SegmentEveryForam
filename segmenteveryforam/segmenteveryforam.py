@@ -31,7 +31,7 @@ from sklearn.cluster import DBSCAN
 import rtree
 from PIL import Image
 
-import tensorflow as tf
+import keras
 from keras import Model
 from keras.layers import Input, BatchNormalization
 from keras.layers import Conv2D, Conv2DTranspose
@@ -553,6 +553,8 @@ def Unet():
         The U-Net model.
     """
 
+    import tensorflow as tf  # imported here so the package loads without TensorFlow
+
     tf.keras.backend.clear_session()
 
     inputs = Input((256, 256, 3), name="input")
@@ -632,6 +634,8 @@ def weighted_crossentropy(y_true, y_pred, label_smoothing: float = 0.1):
     loss : tensor
         Weighted cross-entropy loss.
     """
+    import tensorflow as tf  # imported here so the package loads without TensorFlow
+
     num_classes = tf.cast(tf.shape(y_true)[-1], tf.float32)
     y_true_smooth = y_true * (1.0 - label_smoothing) + label_smoothing / num_classes
     class_weights = tf.constant(
@@ -1285,7 +1289,7 @@ def _free_memory():
     except Exception:
         pass
     try:
-        tf.keras.backend.clear_session()
+        keras.backend.clear_session()  # same as tf.keras.backend.clear_session() in Keras 3
     except Exception:
         pass
 
@@ -1829,6 +1833,8 @@ def load_and_preprocess(image_path, mask_path, augmentations=False):
         the preprocessed mask.
     """
     # Load image
+    import tensorflow as tf  # imported here so the package loads without TensorFlow
+
     image = tf.io.read_file(image_path)
     image = tf.image.decode_png(image, channels=3)
 
@@ -1871,6 +1877,8 @@ def load_and_preprocess(image_path, mask_path, augmentations=False):
         # Random scaling/zoom (crop and resize)
         seed_scale = tf.random.uniform(shape=[], minval=0, maxval=1)
         def apply_random_scale(combined):
+            import tensorflow as tf  # imported here so the package loads without TensorFlow
+
             scale = tf.random.uniform(shape=[], minval=0.7, maxval=0.95)
             crop_size = tf.cast(tf.round(256.0 * scale), tf.int32)
             max_offset = tf.maximum(256 - crop_size, 1)
@@ -1941,6 +1949,8 @@ def load_and_preprocess(image_path, mask_path, augmentations=False):
         # Gaussian blur
         seed_blur = tf.random.uniform(shape=[], minval=0, maxval=1)
         def apply_gaussian_blur(img):
+            import tensorflow as tf  # imported here so the package loads without TensorFlow
+
             sigma = tf.random.uniform(shape=[], minval=0.5, maxval=1.5)
             kernel_size = 5
             ax = tf.cast(tf.range(-kernel_size // 2 + 1, kernel_size // 2 + 1),
@@ -2535,6 +2545,8 @@ def patchify_training_data(input_dir, patch_dir):
     - The function creates subdirectories 'images' and 'labels' within the specified patch directory to save the patches.
     - If the input directory does not exist or contains no matching files, the function will print a warning and return.
     """
+    import tensorflow as tf  # imported here so the package loads without TensorFlow
+
     if not os.path.exists(input_dir):
         print(f"Warning: The directory {input_dir} does not exist.")
         return
@@ -2632,6 +2644,8 @@ def create_train_val_test_data(image_dir, mask_dir, augmentation=True):
     test_dataset : tf.data.Dataset
         TensorFlow dataset for testing.
     """
+
+    import tensorflow as tf  # imported here so the package loads without TensorFlow
 
     image_files = sorted(glob(os.path.join(image_dir, "*.png")))
     mask_files = sorted(glob(os.path.join(mask_dir, "*.png")))

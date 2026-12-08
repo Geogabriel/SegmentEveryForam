@@ -10,6 +10,26 @@ SegmentEveryForam was created from
 point, see the
 [Segmenteverygrain changelog](https://github.com/zsylvester/segmenteverygrain/blob/main/CHANGELOG.md).
 
+## [Unreleased]
+
+### Added
+
+- The browser prototype can run on a Hugging Face ZeroGPU Space. Its two GPU
+  steps, `detect_specimens` (U-Net and SAM box prompts) and `sam_outline`
+  (adding a missed specimen), are `@spaces.GPU` functions; inside a Space
+  (`SPACE_ID` set) the models load on CUDA at startup and Hugging Face picks
+  the address. Outside a Space nothing changes.
+- `tools/build_space.py` assembles the Space's files (app, package, examples,
+  requirements and card) in `space_build/`; `docs/huggingface_space.md`
+  explains how to create and update the Space.
+
+### Changed
+
+- The package no longer imports TensorFlow when it is loaded; only the
+  training and feature-extraction functions that use it import it. With the
+  PyTorch backend, TensorFlow need not be installed to segment images, and
+  the package loads faster.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added
@@ -201,6 +221,7 @@ First release of SegmentEveryForam.
 - The Segmenteverygrain JOSS paper sources (`paper/`) and the workflow that
   built them. The paper is cited in the README and `CITATION.cff`.
 
+[Unreleased]: https://github.com/Geogabriel/SegmentEveryForam/compare/v0.3.0...HEAD
 [0.3.0]: https://github.com/Geogabriel/SegmentEveryForam/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Geogabriel/SegmentEveryForam/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Geogabriel/SegmentEveryForam/releases/tag/v0.1.0
