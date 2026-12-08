@@ -32,7 +32,9 @@ setuptools.setup(
         "rasterio",
         "shapely",
         "tensorflow",
-        "sam2",
+        # Meta's SAM 2 from GitHub. The PyPI package named "sam2" is a
+        # third-party copy, not Meta's.
+        "SAM-2 @ git+https://github.com/facebookresearch/sam2.git",
         "scikit-learn",
         "rtree",
         "pandas",

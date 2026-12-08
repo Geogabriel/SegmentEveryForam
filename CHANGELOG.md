@@ -10,6 +10,17 @@ SegmentEveryForam was created from
 point, see the
 [Segmenteverygrain changelog](https://github.com/zsylvester/segmenteverygrain/blob/main/CHANGELOG.md).
 
+## [Unreleased]
+
+### Changed
+
+- SAM 2 is installed from Meta's GitHub repository
+  (`SAM-2 @ git+https://github.com/facebookresearch/sam2.git`) in
+  `setup.py`, `requirements.txt` and both conda environment files. They used
+  to name the PyPI package `sam2`, which is a third-party copy rather than
+  Meta's. INSTALLATION.md shows how to replace it in an existing environment.
+  The CI installs PyTorch first and builds SAM 2 against it.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added
