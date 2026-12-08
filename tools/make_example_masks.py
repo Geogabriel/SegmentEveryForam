@@ -30,6 +30,9 @@ def main():
             continue
         image = sef.load_image(str(image_path))
         polygons, _, _ = sef.predict_with_box_prompts(image, unet, sam)
+        polygons, _, nested = sef.remove_nested_polygons(polygons)
+        if nested:
+            print(f"{name}: dropped {len(nested)} masks lying inside larger ones")
         output = image_path.with_suffix(".geojson")
         web_app.save_masks(polygons, output)
         print(f"{name}: saved {len(polygons)} masks to {output.relative_to(Path.cwd())}")

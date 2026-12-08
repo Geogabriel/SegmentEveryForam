@@ -1425,6 +1425,70 @@ def predict_with_box_prompts(
     return polygons, prediction, np.asarray(boxes, dtype=np.float32).reshape(-1, 4)
 
 
+def remove_nested_polygons(polygons, boxes=None, *, inside_fraction=0.95, max_cover=0.5):
+    """Drop small masks that lie almost entirely inside a larger mask.
+
+    SAM sometimes returns a separate mask for a bright spot, an aperture or a
+    single chamber of a specimen that already has its own mask. Such a mask
+    is removed when at least ``inside_fraction`` of its area lies inside a
+    larger mask. If the masks inside one larger mask together cover at least
+    ``max_cover`` of its area, none of them is removed: the larger mask may
+    then be several specimens merged into one, and the smaller masks the
+    real specimens.
+
+    Parameters
+    ----------
+    polygons : list of shapely Polygon
+        Specimen outlines, for example from :func:`predict_with_box_prompts`.
+    boxes : array-like of shape (n, 4), optional
+        Box prompts matching ``polygons``; filtered the same way when given.
+    inside_fraction : float, default 0.95
+        Share of a mask's area that must lie inside a larger mask for it to
+        count as nested.
+    max_cover : float, default 0.5
+        Keep all nested masks when together they cover at least this share
+        of the larger mask.
+
+    Returns
+    -------
+    kept : list of shapely Polygon
+        The remaining polygons, in their original order.
+    kept_boxes : numpy.ndarray or None
+        The matching boxes, or None if ``boxes`` was not given.
+    removed : list of int
+        Indices (into ``polygons``) of the removed masks.
+    """
+    from shapely.strtree import STRtree
+
+    polygons = list(polygons)
+    tree = STRtree(polygons)
+    nested = {}  # container index -> indices of masks nested inside it
+    for index, polygon in enumerate(polygons):
+        if polygon.is_empty or polygon.area <= 0:
+            continue
+        containers = [
+            other for other in tree.query(polygon)
+            if other != index and polygons[other].area > polygon.area
+            and polygon.intersection(polygons[other]).area >= inside_fraction * polygon.area
+        ]
+        if containers:
+            # The smallest container is the specimen the mask belongs to.
+            container = min(containers, key=lambda other: polygons[other].area)
+            nested.setdefault(container, []).append(index)
+    removed = set()
+    for container, members in nested.items():
+        if sum(polygons[member].area for member in members) < max_cover * polygons[container].area:
+            removed.update(members)
+    kept = [polygon for index, polygon in enumerate(polygons) if index not in removed]
+    kept_boxes = None
+    if boxes is not None:
+        boxes = np.asarray(boxes, dtype=np.float32).reshape(-1, 4)
+        kept_boxes = np.asarray(
+            [box for index, box in enumerate(boxes) if index not in removed],
+            dtype=np.float32).reshape(-1, 4)
+    return kept, kept_boxes, sorted(removed)
+
+
 def predict_large_image(
     fname,
     model,

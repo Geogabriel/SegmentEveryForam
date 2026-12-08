@@ -189,3 +189,72 @@ class TestScaleLengthWarning(unittest.TestCase):
     def test_printed_length_does_not_warn(self):
         self.assertEqual(self.warnings(500), 0)
         self.assertEqual(self.warnings(None), 0)
+
+
+class TestSizeFilterAndLog(unittest.TestCase):
+
+    def setUp(self):
+        image = np.random.default_rng(1).integers(0, 255, (300, 400, 3), dtype=np.uint8)
+        # 100 px = 500 µm, so 0.2 px per µm: the 60 px circle is ~300 µm, the 10 px one ~50 µm.
+        self.big = shapely.Point(100, 100).buffer(30)
+        self.small = shapely.Point(300, 100).buffer(5)
+        polygons = [self.big, self.small]
+        self.session = {'image': image, 'name': 'tray.png', 'polygons': list(polygons),
+                        'points': [(0, 290), (100, 290)], 'history': [], 'selected': None,
+                        'directory': None, 'initial': list(polygons), 'size_filters': [],
+                        'provenance': {'image': {'file': 'tray.png'},
+                                       'segmentation': {'source': 'test', 'masks_from_models': 3,
+                                                        'nested_masks_removed': 1}}}
+
+    def tearDown(self):
+        web_app.clear_session(self.session)
+
+    def test_remove_small_and_undo(self):
+        session, _, download, status, table = web_app.remove_small(self.session, 100, 500, None)
+        self.assertEqual(session['polygons'], [self.big])
+        self.assertIn('Removed 1 specimen', status)
+        self.assertEqual(session['size_filters'], [{'min_equivalent_diameter_um': 100, 'removed': 1}])
+        web_app.undo(session, 500, None)
+        self.assertEqual(len(session['polygons']), 2)
+        self.assertEqual(session['size_filters'], [])
+
+    def test_remove_small_needs_calibration(self):
+        self.session['points'] = []
+        with self.assertRaises(gr.Error):
+            web_app.remove_small(self.session, 100)
+
+    def test_nothing_small_enough(self):
+        session, _, _, status, _ = web_app.remove_small(self.session, 10, 500, None)
+        self.assertIn('No specimens are smaller', status)
+        self.assertEqual(session['history'], [])
+
+    def read_log(self, files):
+        import json
+        logs = [f for f in files if f.endswith('.json')]
+        self.assertEqual(len(logs), 1)
+        with open(logs[0], encoding='utf-8') as handle:
+            return json.load(handle)
+
+    def test_csv_export_includes_log(self):
+        web_app.remove_small(self.session, 100, 500, None)
+        _, files, status = web_app.export(self.session, 'S1', '', None, None, 500, None, False)
+        self.assertEqual(len(files), 2)
+        self.assertIn('processing log', status)
+        log = self.read_log(files)
+        self.assertEqual(log['calibration']['method'], 'scale bar')
+        self.assertAlmostEqual(log['calibration']['pixels_per_um'], 0.2)
+        self.assertEqual(log['segmentation']['nested_masks_removed'], 1)
+        self.assertEqual(log['review']['removed'], 1)
+        self.assertEqual(log['review']['size_filters'][0]['removed'], 1)
+        self.assertEqual(log['export']['specimens'], 1)
+        self.assertEqual(log['sample']['sample_id'], 'S1')
+
+    def test_zip_export_includes_log(self):
+        import json
+        import zipfile
+        _, files, _ = web_app.export(self.session, 'S1', '', None, None, 500, None, True)
+        self.assertEqual(len(files), 1)
+        with zipfile.ZipFile(files[0]) as archive:
+            log = json.loads(archive.read('processing_log.json'))
+        self.assertEqual(log['interface'], 'web app')
+        self.assertEqual(log['review']['exported'], 2)

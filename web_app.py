@@ -1,8 +1,10 @@
 """Run the SegmentEveryForam browser interface on a GPU workstation."""
 
+import hashlib
 import json
 import math
 import os
+import time
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -29,6 +31,7 @@ SAM_URL = (
     "https://huggingface.co/facebook/sam2.1-hiera-large/resolve/main/"
     "sam2.1_hiera_large.pt"
 )
+SAM_CONFIG = "configs/sam2.1/sam2.1_hiera_l.yaml"
 COLORS = [(74, 222, 167), (255, 172, 80), (115, 173, 255), (234, 151, 226)]
 REVIEW = "Inspect masks"
 ADD = "Add a missed specimen"
@@ -64,6 +67,9 @@ def checkpoint(directory, name, url, valid):
     return path
 
 
+MODEL_INFO = {}
+
+
 @lru_cache(maxsize=1)
 def models():
     import torch
@@ -79,9 +85,13 @@ def models():
     directory.mkdir(parents=True, exist_ok=True)
     unet_path = checkpoint(directory, "best_val_loss.keras", UNET_URL, is_zipfile)
     sam_path = checkpoint(directory, "sam2.1_hiera_large.pt", SAM_URL, is_zipfile)
+    MODEL_INFO.update(
+        unet={**sef.describe_file(unet_path), "url": UNET_URL},
+        sam={**sef.describe_file(sam_path), "url": SAM_URL, "config": SAM_CONFIG},
+    )
     return (
         sef.load_unet(unet_path),
-        build_sam2("configs/sam2.1/sam2.1_hiera_l.yaml", str(sam_path), device="cuda"),
+        build_sam2(SAM_CONFIG, str(sam_path), device="cuda"),
     )
 
 
@@ -240,20 +250,36 @@ def segment(path, previous, polygons=None, points=(), scale_um=None):
     import segmenteveryforam as sef
 
     image = sef.load_image(str(path))
+    started = time.perf_counter()
+    image_sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
     if polygons is None:
         unet, sam = models()
-        polygons, _, _ = sef.predict_with_box_prompts(image, unet, sam)
+        found, _, _ = sef.predict_with_box_prompts(image, unet, sam)
+        polygons, _, nested = sef.remove_nested_polygons(found)
+        segmentation = {"source": "U-Net and SAM 2.1 box prompts", "masks_from_models": len(found),
+                        "nested_masks_removed": len(nested)}
+    else:
+        nested = []
+        segmentation = {"source": "stored example masks", "masks_from_file": len(polygons)}
+    segmentation["seconds"] = round(time.perf_counter() - started, 2)
     session = {"image": image, "name": path.name, "polygons": list(polygons),
                "points": [tuple(point) for point in points], "history": [], "selected": None,
-               "directory": None}
+               "directory": None, "initial": list(polygons), "size_filters": [],
+               "provenance": {"image": {"file": path.name, "width": image.shape[1], "height": image.shape[0],
+                                        "sha256": image_sha256},
+                              "segmentation": segmentation}}
     preview = review_image(session)
     clear_session(previous)
+    found_text = f"Detected {len(polygons)} specimens"
+    if nested:
+        found_text += (f" (and dropped {len(nested)} small mask{'s' if len(nested) != 1 else ''} "
+                       "lying inside larger ones)")
     if scale_um:
-        status = (f"Detected {len(polygons)} specimens. The {scale_um:g} µm scale bar is already marked, "
+        status = (f"{found_text}. The {scale_um:g} µm scale bar is already marked, "
                   "so the table is in millimetres. Click a mask to find it in the table, "
                   "or choose a review tool to edit masks.")
     else:
-        status = (f"Detected {len(polygons)} specimens. Click a mask to find it in the table, "
+        status = (f"{found_text}. Click a mask to find it in the table, "
                   "or choose a review tool to edit masks or mark the scale bar.")
     return (session, preview, path.stem, scale_um, None, None, status,
             measurement_table(session, scale_um))
@@ -274,7 +300,7 @@ UNDO_LIMIT = 50
 def remember(session):
     """Save the masks and scale-bar points before an edit so it can be undone."""
     history = session.setdefault("history", [])
-    history.append((list(session["polygons"]), list(session["points"])))
+    history.append((list(session["polygons"]), list(session["points"]), list(session.get("size_filters", []))))
     del history[:-UNDO_LIMIT]
     # Mask numbers can change, so drop the highlight.
     session["selected"] = None
@@ -283,13 +309,39 @@ def remember(session):
 def undo(session, scale_um=None, pixels_per_meter=None):
     if not session or not session.get("history"):
         raise gr.Error("There is nothing to undo.")
-    session["polygons"], session["points"] = session["history"].pop()
+    session["polygons"], session["points"], session["size_filters"] = session["history"].pop()
     session["selected"] = None
     remaining = len(session["history"])
     return session, review_image(session), None, (
         f"Undid the last edit. {len(session['polygons'])} specimens in the current review"
         + (f"; {remaining} more edit{'s' if remaining != 1 else ''} can be undone." if remaining else ".")
     ), measurement_table(session, scale_um, pixels_per_meter)
+
+
+def equivalent_diameter_um(polygon, pixels_per_meter):
+    return 2 * math.sqrt(polygon.area / math.pi) / pixels_per_meter * 1e6
+
+
+def remove_small(session, min_um, scale_um=None, pixels_per_meter=None):
+    """Remove specimens whose equivalent diameter is below ``min_um`` (undoable)."""
+    if not session or not session["polygons"]:
+        raise gr.Error("Segment an image first.")
+    min_um = positive(min_um, "minimum size")
+    ppm = current_calibration(session, scale_um, pixels_per_meter)
+    if not ppm:
+        raise gr.Error("Set the scale first: mark the scale bar and enter its length, or enter a known calibration.")
+    small = {index for index, polygon in enumerate(session["polygons"])
+             if equivalent_diameter_um(polygon, ppm) < min_um}
+    if not small:
+        status = f"No specimens are smaller than {min_um:g} µm (equivalent diameter)."
+        return session, review_image(session), gr.skip(), status, measurement_table(session, scale_um, pixels_per_meter)
+    remember(session)
+    session["polygons"] = [polygon for index, polygon in enumerate(session["polygons"]) if index not in small]
+    session.setdefault("size_filters", []).append(
+        {"min_equivalent_diameter_um": min_um, "removed": len(small)})
+    status = (f"Removed {len(small)} specimen{'s' if len(small) != 1 else ''} smaller than {min_um:g} µm "
+              f"(equivalent diameter); {len(session['polygons'])} remain. Undo last edit brings them back.")
+    return session, review_image(session), None, status, measurement_table(session, scale_um, pixels_per_meter)
 
 
 def highlight(session, index, scale_um, pixels_per_meter):
@@ -405,9 +457,13 @@ def export(session, sample, species, depth, age, scale_um, pixels_per_meter, cro
         check_scale_length(session, scale_um)
         pixels_per_meter = bar_px / (scale_um * 1e-6)
         scale_note = f"Scale bar: {bar_px:.1f} px = {scale_um:g} µm. "
+        calibration = {"method": "scale bar", "scale_bar_endpoints_px": [list(point) for point in session["points"]],
+                       "scale_bar_length_px": round(bar_px, 2), "scale_bar_length_um": scale_um}
     else:
         scale_note = "Using the known calibration. "
+        calibration = {"method": "known calibration"}
     pixels_per_meter = positive(pixels_per_meter, "calibration in pixels per meter")
+    calibration.update(pixels_per_meter=pixels_per_meter, pixels_per_um=pixels_per_meter * 1e-6)
 
     import pandas as pd
     import segmenteveryforam as sef
@@ -427,11 +483,22 @@ def export(session, sample, species, depth, age, scale_um, pixels_per_meter, cro
     directory = Path(session["directory"])
     destination = directory / f"{uuid4().hex[:8]}"
     destination.mkdir()
+    safe_name = re.sub(r"[^\w.-]+", "_", metadata["sample_id"]).strip("._") or "sample"
+    provenance = session.get("provenance", {})
+    review = sef.review_counts(session.get("initial", session["polygons"]), session["polygons"])
+    review["size_filters"] = session.get("size_filters", [])
+    log = sef.make_processing_log(
+        interface="web app", image=provenance.get("image"), models=dict(MODEL_INFO) or None,
+        segmentation=provenance.get("segmentation"), review=review, calibration=calibration,
+        sample={key: value for key, value in metadata.items() if key != "image_path"},
+        export={"crops_and_masks": bool(crops_and_masks), "specimens": len(data)},
+    )
     if not crops_and_masks:
-        safe_name = re.sub(r"[^\w.-]+", "_", metadata["sample_id"]).strip("._") or "sample"
         download = destination / f"{safe_name}_foram_data.csv"
         data.to_csv(download, index=False)
-        contents = "measurements"
+        log_file = sef.save_processing_log(log, destination / f"{safe_name}_processing_log.json")
+        download = [str(download), str(log_file)]
+        contents = "measurements and the processing log"
     else:
         with TemporaryDirectory(dir=directory) as temp:
             result = Path(temp) / "results"
@@ -444,11 +511,13 @@ def export(session, sample, species, depth, age, scale_um, pixels_per_meter, cro
             manifest["source_image"] = name
             manifest["morphometrics_csv"] = csv.name
             manifest.to_csv(manifest_file, index=False)
+            sef.save_processing_log(log, result / "processing_log.json")
             pending = make_archive(str(Path(temp) / "pending"), "zip", root_dir=result)
             download = destination / "SegmentEveryForam_results.zip"
             Path(pending).replace(download)
-        contents = "measurements, crops, and masks"
-    return session, str(download), (
+            download = [str(download)]
+        contents = "measurements, crops, masks and the processing log"
+    return session, download, (
         f"Exported {contents} for {len(data)} specimens. {scale_note}"
         f"Calibration: {pixels_per_meter * 1e-6:.4g} px per µm."
     )
@@ -475,6 +544,9 @@ def build_app():
                 undo_button = gr.Button("Undo last edit")
                 scale = gr.Number(label="Printed scale-bar length (µm)", value=None)
                 known = gr.Number(label="Known calibration (pixels per meter, optional override)", value=None)
+                with gr.Row():
+                    min_size = gr.Number(label="Minimum size (µm, equivalent diameter)", value=None, scale=2)
+                    remove_small_button = gr.Button("Remove smaller specimens", scale=1)
             with gr.Column(scale=3):
                 preview = gr.Image(label="Specimen masks", interactive=False, height=625, format="png")
                 status = gr.Textbox(label="Status", interactive=False)
@@ -486,7 +558,7 @@ def build_app():
             age = gr.Number(label="Age (Ma)", value=None)
         crops = gr.Checkbox(value=True, label="Include specimen crops and masks (ZIP). Untick to export only the measurements CSV.")
         save = gr.Button("Export", variant="primary")
-        download = gr.File(label="Results", interactive=False)
+        download = gr.File(label="Results", interactive=False, file_count="multiple")
         run.click(segment, [upload, session], [session, preview, sample, scale, known, download, status, table],
                   concurrency_id="workflow")
         if examples:
@@ -502,11 +574,13 @@ def build_app():
                      concurrency_id="workflow")
         for number in (scale, known):
             number.input(refresh_table, [session, scale, known], [table], concurrency_id="workflow")
+        remove_small_button.click(remove_small, [session, min_size, scale, known],
+                                  [session, preview, download, status, table], concurrency_id="workflow")
         save.click(export, [session, sample, species, depth, age, scale, known, crops], [session, download, status], concurrency_id="workflow")
         # Gradio's number boxes show an empty initial value as 0, which users
         # could export as a real depth or age. Clearing them on load shows
         # them as blank.
-        app.load(lambda: (None, None, None, None), outputs=[scale, known, depth, age])
+        app.load(lambda: (None,) * 5, outputs=[scale, known, depth, age, min_size])
     return app.queue()
 
 
