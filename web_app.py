@@ -20,6 +20,7 @@ from zipfile import is_zipfile
 os.environ.setdefault("KERAS_BACKEND", "torch")
 
 import gradio as gr  # noqa: E402
+import numpy as np  # noqa: E402
 from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
 
@@ -254,17 +255,21 @@ def segment(path, previous, polygons=None, points=(), scale_um=None):
     image_sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
     if polygons is None:
         unet, sam = models()
-        found, _, _ = sef.predict_with_box_prompts(image, unet, sam)
+        found, prediction, boxes = sef.predict_with_box_prompts(image, unet, sam)
         polygons, _, nested = sef.remove_nested_polygons(found)
+        # Kept for the segmentation-steps figure in the export (uint8 saves memory).
+        detection = {"prediction": (np.clip(prediction, 0, 1) * 255).astype(np.uint8),
+                     "boxes": boxes, "polygons": list(polygons), "dropped": len(nested)}
         segmentation = {"source": "U-Net and SAM 2.1 box prompts", "masks_from_models": len(found),
                         "nested_masks_removed": len(nested)}
     else:
         nested = []
+        detection = None
         segmentation = {"source": "stored example masks", "masks_from_file": len(polygons)}
     segmentation["seconds"] = round(time.perf_counter() - started, 2)
     session = {"image": image, "name": path.name, "polygons": list(polygons),
                "points": [tuple(point) for point in points], "history": [], "selected": None,
-               "directory": None, "initial": list(polygons), "size_filters": [],
+               "directory": None, "initial": list(polygons), "size_filters": [], "detection": detection,
                "provenance": {"image": {"file": path.name, "width": image.shape[1], "height": image.shape[0],
                                         "sha256": image_sha256},
                               "segmentation": segmentation}}
@@ -511,12 +516,20 @@ def export(session, sample, species, depth, age, scale_um, pixels_per_meter, cro
             manifest["source_image"] = name
             manifest["morphometrics_csv"] = csv.name
             manifest.to_csv(manifest_file, index=False)
+            sef.plot_labelled_specimens(
+                image, session["polygons"], path=result / "labelled_specimens.png",
+                title=f"{metadata['sample_id']}: {len(data)} specimens, numbered by foram_id")
+            detection = session.get("detection")
+            if detection:
+                sef.plot_segmentation_steps(
+                    image, detection["prediction"], detection["boxes"], detection["polygons"],
+                    dropped=detection["dropped"], path=result / "segmentation_steps.png")
             sef.save_processing_log(log, result / "processing_log.json")
             pending = make_archive(str(Path(temp) / "pending"), "zip", root_dir=result)
             download = destination / "SegmentEveryForam_results.zip"
             Path(pending).replace(download)
             download = [str(download)]
-        contents = "measurements, crops, masks and the processing log"
+        contents = "measurements, crops, masks, figures and the processing log"
     return session, download, (
         f"Exported {contents} for {len(data)} specimens. {scale_note}"
         f"Calibration: {pixels_per_meter * 1e-6:.4g} px per µm."

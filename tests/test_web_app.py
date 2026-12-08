@@ -256,5 +256,18 @@ class TestSizeFilterAndLog(unittest.TestCase):
         self.assertEqual(len(files), 1)
         with zipfile.ZipFile(files[0]) as archive:
             log = json.loads(archive.read('processing_log.json'))
+            names = archive.namelist()
         self.assertEqual(log['interface'], 'web app')
         self.assertEqual(log['review']['exported'], 2)
+        self.assertIn('labelled_specimens.png', names)
+        self.assertNotIn('segmentation_steps.png', names)  # no detection stored in this session
+
+    def test_zip_export_includes_segmentation_steps(self):
+        import zipfile
+        prediction = np.zeros((300, 400, 3), dtype=np.uint8)
+        self.session['detection'] = {'prediction': prediction, 'boxes': np.array([[60, 60, 140, 140]]),
+                                     'polygons': [self.big], 'dropped': 0}
+        _, files, status = web_app.export(self.session, 'S1', '', None, None, 500, None, True)
+        with zipfile.ZipFile(files[0]) as archive:
+            self.assertIn('segmentation_steps.png', archive.namelist())
+        self.assertIn('figures', status)
