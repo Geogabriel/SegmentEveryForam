@@ -74,3 +74,11 @@ from .plotting import (
 )
 
 __version__ = "0.2.0"
+
+from .provenance import (  # noqa: E402  (needs __version__)
+    describe_file,
+    make_processing_log,
+    review_counts,
+    save_processing_log,
+    software_versions,
+)

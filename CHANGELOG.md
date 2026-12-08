@@ -14,6 +14,22 @@ point, see the
 
 ### Added
 
+- `remove_nested_polygons` drops small masks that lie almost entirely (95% by
+  default) inside a larger mask, such as a bright spot or a single chamber
+  that SAM outlined separately. Masks inside a larger one are kept when
+  together they cover at least half of it, since the larger mask is then
+  probably several specimens merged together. The web app, both notebooks and
+  `tools/make_example_masks.py` apply it after segmentation and report how
+  many masks were dropped.
+- A processing log (`processing_log.json`) is saved with every export from
+  the web app and both notebooks. It records software versions, model files
+  with SHA-256 checksums, the image's size and checksum, mask counts from
+  segmentation and review, and the calibration. New helpers:
+  `make_processing_log`, `save_processing_log`, `describe_file`,
+  `review_counts` and `software_versions`.
+- The browser prototype can remove all specimens below a minimum equivalent
+  diameter in µm once the scale is set. The removal can be undone and is
+  recorded in the processing log.
 - The browser prototype has two example images of planktic and benthic
   foraminifera, shown as clickable pictures under **Run segmentation**. An
   example opens with its 200 µm scale bar marked, so the table is in
