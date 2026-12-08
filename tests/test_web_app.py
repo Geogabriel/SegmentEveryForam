@@ -271,3 +271,49 @@ class TestSizeFilterAndLog(unittest.TestCase):
         with zipfile.ZipFile(files[0]) as archive:
             self.assertIn('segmentation_steps.png', archive.namelist())
         self.assertIn('figures', status)
+
+
+class TestGpuFunctions(unittest.TestCase):
+    ''' The GPU steps are separate functions, so ZeroGPU can run them on a GPU. '''
+
+    def test_gpu_stand_in_leaves_functions_unchanged(self):
+        if hasattr(web_app, 'spaces'):
+            self.skipTest('the real spaces package is installed')
+        function = lambda: 1  # noqa: E731
+        self.assertIs(web_app.gpu(function), function)
+        self.assertIs(web_app.gpu(duration=5)(function), function)
+
+    def test_add_uses_sam_outline(self):
+        session = {'image': np.zeros((200, 200, 3), dtype=np.uint8), 'name': 'x.png',
+                   'polygons': [shapely.box(0, 0, 20, 20)], 'points': [], 'history': [],
+                   'selected': None, 'directory': None}
+        circle = shapely.Point(100, 100).buffer(30)
+        xs, ys = circle.exterior.xy
+        original = web_app.sam_outline
+        web_app.sam_outline = lambda image, x, y: (np.asarray(xs), np.asarray(ys))
+        try:
+            session, *_ = web_app.edit(session, web_app.ADD, None, None, click(100, 100))
+        finally:
+            web_app.sam_outline = original
+        self.assertEqual(len(session['polygons']), 2)
+        self.assertAlmostEqual(session['polygons'][1].area, circle.area, delta=1)
+
+    def test_segment_uses_detect_specimens(self):
+        import tempfile
+        from pathlib import Path
+        from PIL import Image
+        found = [shapely.Point(50, 50).buffer(20), shapely.Point(52, 50).buffer(3)]  # second is nested
+        original = web_app.detect_specimens
+        web_app.detect_specimens = lambda image: (found, np.zeros((100, 120, 3), np.uint8),
+                                                  np.zeros((2, 4), np.float32))
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / 'tray.png'
+                Image.new('RGB', (120, 100)).save(path)
+                session, _, _, _, _, _, status, _ = web_app.segment(str(path), None)
+        finally:
+            web_app.detect_specimens = original
+        self.assertEqual(len(session['polygons']), 1)
+        self.assertIn('dropped 1 small mask', status)
+        self.assertEqual(session['detection']['dropped'], 1)
+        web_app.clear_session(session)

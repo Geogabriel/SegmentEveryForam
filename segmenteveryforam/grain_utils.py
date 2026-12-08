@@ -13,7 +13,6 @@ import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
 from tqdm import tqdm
 from PIL import Image
-import tensorflow as tf
 from shapely.affinity import translate
 from skimage.measure import regionprops, label as label_image
 from skimage.draw import polygon as draw_polygon
@@ -66,6 +65,8 @@ def extract_grain_image(grain_polygon, image, image_pred=None, target_size=224, 
     ... )
     """
     # Get bounding box of the grain
+    import tensorflow as tf  # imported here so the package loads without TensorFlow
+
     minx, miny, maxx, maxy = grain_polygon.bounds
     minx, miny, maxx, maxy = int(minx), int(miny), int(maxx), int(maxy)
     
@@ -305,6 +306,8 @@ def extract_vgg16_features(grain_images, model_name='VGG16', layer_name='fc2',
     (336, 4096)
     """
     # Load the appropriate model
+    import tensorflow as tf  # imported here so the package loads without TensorFlow
+
     if model_name.upper() == 'VGG16':
         base_model = VGG16(weights='imagenet')
         preprocess_fn = preprocess_vgg16

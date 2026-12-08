@@ -209,6 +209,10 @@ The example images and their scale bars are listed in [`examples/examples.json`]
 
 The two example images contain both planktic and benthic foraminifera. The U-Net was fine-tuned only on planktic specimens, yet the benthic specimens in these images were segmented as well as the planktic ones; no benthic mask needed correcting, and the only fix was removing two small false masks inside one planktic specimen. Accuracy on benthic assemblages has not been measured systematically.
 
+### Host it on Hugging Face
+
+The app runs on a free Hugging Face [ZeroGPU](https://huggingface.co/docs/hub/en/spaces-zerogpu) Space, where it borrows a GPU only while segmenting an image or adding a specimen. `python tools/build_space.py` assembles the Space's files; [`docs/huggingface_space.md`](docs/huggingface_space.md) explains how to create and update the Space.
+
 ## Models
 
 SegmentEveryForam combines U-Net-based semantic segmentation with SAM 2.1-based instance segmentation.
@@ -344,7 +348,7 @@ The software is archived on Zenodo. This DOI covers all versions and always reso
 
 Ojo, G. (2026). *SegmentEveryForam* [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.24554300
 
-To cite the exact version you used, use that release's DOI from the Zenodo record. For version 0.2.0, it is https://doi.org/10.5281/zenodo.24573508; for version 0.1.0, https://doi.org/10.5281/zenodo.24554301.
+To cite the exact version you used, use that release's DOI from the Zenodo record. For version 0.3.0, it is https://doi.org/10.5281/zenodo.24982587; for version 0.2.0, https://doi.org/10.5281/zenodo.24573508; for version 0.1.0, https://doi.org/10.5281/zenodo.24554301.
 
 Please also cite the Segmenteverygrain paper, on which SegmentEveryForam builds:
 
