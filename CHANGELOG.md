@@ -14,6 +14,10 @@ point, see the
 
 ### Added
 
+- `tools/compare_sam_sizes.py` runs the box-prompt workflow with SAM 2.1
+  tiny, small, base+ and large on the same images and compares each size with
+  large: matched specimens, outline IoU, % differences in area, equivalent
+  diameter and major axis, time per image and peak GPU memory.
 - `plot_labelled_specimens` draws the specimens numbered by `foram_id`, and
   `plot_segmentation_steps` draws the U-Net prediction, the box prompts and
   SAM's masks side by side (new `segmenteveryforam.figures` module). The web
