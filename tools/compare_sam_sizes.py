@@ -35,7 +35,6 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-os.environ.setdefault("KERAS_BACKEND", "torch")
 
 UNET = ROOT / "models" / "best_val_loss.keras"
 DEFAULT_IMAGES = [
@@ -158,6 +157,9 @@ def main(argv=None):
     parser.add_argument("--output", type=Path, default=Path("sam_size_comparison"))
     args = parser.parse_args(argv)
 
+    # Run Keras on PyTorch, as the notebooks and web app do. Set here rather than
+    # at import, so importing this module (for example in tests) changes nothing.
+    os.environ.setdefault("KERAS_BACKEND", "torch")
     import pandas as pd
     import torch
     from sam2.build_sam import build_sam2
