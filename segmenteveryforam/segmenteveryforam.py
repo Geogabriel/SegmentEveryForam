@@ -75,18 +75,25 @@ def predict_image_tile(im_tile, model):
     return im_tile_pred
 
 
-def predict_image(image, model, I):
+def predict_image(image, model, I, batch_size=32):
     """
-    Segmantic segmentation of the entire image using a Unet model.
+    Semantic segmentation of the entire image using a Unet model.
+
+    The image is cut into overlapping square tiles, which are predicted in
+    batches and blended back together with Hann-window weights.
 
     Parameters
     ----------
     image : 2D or 3D array
         The image that is being segmented. Can have one or more channels.
     model
-        Tensorflow model used for semantic segmentation.
+        Keras model used for semantic segmentation.
     I : int
         Size of the square-shaped image tiles in pixels.
+    batch_size : int, default 32
+        Number of tiles sent to the model at once. Larger batches are faster
+        on a GPU but use more memory; 1 predicts tiles one at a time. The
+        result does not depend on it, apart from floating-point rounding.
 
     Returns
     -------
@@ -101,6 +108,8 @@ def predict_image(image, model, I):
         raise ValueError("Input image must be a 2D or 3D array.")
     if image.ndim == 3 and image.shape[2] not in [1, 3]:
         raise ValueError("3D input image must have 1 or 3 channels.")
+    if batch_size < 1:
+        raise ValueError("batch_size must be at least 1.")
 
     pad_rows = I - np.mod(image.shape[0], I)
     pad_cols = I - np.mod(image.shape[1], I)
@@ -123,56 +132,28 @@ def predict_image(image, model, I):
         (np.zeros((r * I, I2, 3)), image, np.zeros((r * I, I2, 3)))
     )  # padding on the left and right sides
     image_pred = np.zeros((image.shape[0], image.shape[1], 3))
+
+    # List every tile as (rows, columns, weight), in the same order as the
+    # original one-tile-at-a-time loops, so the blended sums are identical.
+    tiles = []
+    for offset, count in ((0, c + 1), (I2, c)):  # tile columns without, then with, half offset
+        inner = [(slice(j * I2, (j + 2) * I2), W) for j in range(1, 2 * r - 2)]
+        for i in range(count):
+            cols = slice(i * I + offset, (i + 1) * I + offset)
+            tiles.extend((rows, cols, weight) for rows, weight in inner)
+        for rows, weight in ((slice(0, 2 * I2), Wup), (slice((2 * r - 2) * I2, 2 * r * I2), Wdown)):
+            for i in range(count):  # first row, then last row
+                tiles.append((rows, slice(i * I + offset, (i + 1) * I + offset), weight))
+
     print("segmenting image tiles...")
-    for i in trange(c + 1):  # rows, no offset
-        for j in range(1, 2 * r - 2):  # columns
-            im_tile = image[j * I2 : (j + 2) * I2, i * I : (i + 1) * I, :] / 255.0
-            im_tile_pred = predict_image_tile(im_tile, model)
+    for start in trange(0, len(tiles), batch_size):
+        chunk = tiles[start : start + batch_size]
+        batch = np.stack([image[rows, cols, :] / 255.0 for rows, cols, _ in chunk])
+        predictions = model.predict(batch, batch_size=len(chunk), verbose=0)
+        predictions = scipy_softmax(predictions, axis=-1)  # convert logits to probabilities
+        for (rows, cols, weight), tile_pred in zip(chunk, predictions):
             for layer in range(3):
-                image_pred[j * I2 : (j + 2) * I2, i * I : (i + 1) * I, layer] += (
-                    im_tile_pred[:, :, layer] * W
-                )
-    for i in range(c + 1):  # first row
-        im_tile = image[: 2 * I2, i * I : (i + 1) * I, :] / 255.0
-        im_tile_pred = predict_image_tile(im_tile, model)
-        for layer in range(3):
-            image_pred[: 2 * I2, i * I : (i + 1) * I, layer] += (
-                im_tile_pred[:, :, layer] * Wup
-            )
-    for i in range(c + 1):  # last row
-        im_tile = image[(2 * r - 2) * I2 : 2 * r * I2, i * I : (i + 1) * I, :] / 255.0
-        im_tile_pred = predict_image_tile(im_tile, model)
-        for layer in range(3):
-            image_pred[(2 * r - 2) * I2 : 2 * r * I2, i * I : (i + 1) * I, layer] += (
-                im_tile_pred[:, :, layer] * Wdown
-            )
-    for i in trange(c):  # rows, half offset
-        for j in range(1, 2 * r - 2):  # columns
-            im_tile = (
-                image[j * I2 : (j + 2) * I2, i * I + I2 : (i + 1) * I + I2, :] / 255.0
-            )
-            im_tile_pred = predict_image_tile(im_tile, model)
-            for layer in range(3):
-                image_pred[
-                    j * I2 : (j + 2) * I2, i * I + I2 : (i + 1) * I + I2, layer
-                ] += (im_tile_pred[:, :, layer] * W)
-    for i in range(c):  # first row
-        im_tile = image[: 2 * I2, i * I + I2 : (i + 1) * I + I2, :] / 255.0
-        im_tile_pred = predict_image_tile(im_tile, model)
-        for layer in range(3):
-            image_pred[: 2 * I2, i * I + I2 : (i + 1) * I + I2, layer] += (
-                im_tile_pred[:, :, layer] * Wup
-            )
-    for i in range(c):  # last row
-        im_tile = (
-            image[(2 * r - 2) * I2 : 2 * r * I2, i * I + I2 : (i + 1) * I + I2, :]
-            / 255.0
-        )
-        im_tile_pred = predict_image_tile(im_tile, model)
-        for layer in range(3):
-            image_pred[
-                (2 * r - 2) * I2 : 2 * r * I2, i * I + I2 : (i + 1) * I + I2, layer
-            ] += (im_tile_pred[:, :, layer] * Wdown)
+                image_pred[rows, cols, layer] += tile_pred[:, :, layer] * weight
 
     image_pred = image_pred[:, I2:-I2, :]  # crop the left and right side padding
     image_pred = image_pred[:-pad_rows, :-pad_cols, :]  # get rid of padding
