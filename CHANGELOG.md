@@ -12,6 +12,15 @@ point, see the
 
 ## [Unreleased]
 
+### Fixed
+
+- On a ZeroGPU Space, segmentation failed with `RuntimeError: No CUDA GPUs
+  are available`. Loading the Keras U-Net on CUDA at startup touched the real
+  CUDA driver, which the main process of a ZeroGPU Space does not have, and
+  that broke CUDA for every GPU call after it. Keras now stays on the CPU at
+  startup, SAM is moved to CUDA with `.to("cuda")`, and the U-Net is built on
+  the GPU inside the GPU functions.
+
 ### Added
 
 - The browser prototype can run on a Hugging Face ZeroGPU Space. Its two GPU

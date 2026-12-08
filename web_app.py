@@ -19,12 +19,14 @@ from zipfile import is_zipfile
 # must happen before Keras is first imported.
 os.environ.setdefault("KERAS_BACKEND", "torch")
 
-# Hugging Face sets SPACE_ID inside a Space. On a ZeroGPU Space, models are put
-# on "cuda" at startup (PyTorch emulates CUDA outside GPU functions), so Keras
-# must also be told to use CUDA before it is imported.
+# Hugging Face sets SPACE_ID inside a Space. On a ZeroGPU Space the main process
+# has no GPU: PyTorch only emulates CUDA there, for plain PyTorch models moved with
+# .to("cuda"). Keras would create its weights directly on CUDA, which the emulation
+# does not cover and which breaks CUDA for every later GPU call. So Keras starts on
+# the CPU, and the U-Net is built on the real GPU inside the GPU functions.
 ON_SPACE = bool(os.environ.get("SPACE_ID"))
 if ON_SPACE:
-    os.environ.setdefault("KERAS_TORCH_DEVICE", "cuda")
+    os.environ.setdefault("KERAS_TORCH_DEVICE", "cpu")
 
 try:  # the `spaces` package exists on Hugging Face Spaces
     import spaces
@@ -90,13 +92,12 @@ MODEL_INFO = {}
 
 
 @lru_cache(maxsize=1)
-def models():
+def checkpoints():
+    """Download the U-Net and SAM 2.1 checkpoints once and record their checksums."""
     import torch
 
-    if not torch.cuda.is_available() and not ON_SPACE:
+    if not ON_SPACE and not torch.cuda.is_available():
         raise gr.Error("Run the app in an environment where PyTorch can access a CUDA GPU.")
-
-    from sam2.build_sam import build_sam2
 
     import segmenteveryforam as sef
 
@@ -108,10 +109,39 @@ def models():
         unet={**sef.describe_file(unet_path), "url": UNET_URL},
         sam={**sef.describe_file(sam_path), "url": SAM_URL, "config": SAM_CONFIG},
     )
-    return (
-        sef.load_unet(unet_path),
-        build_sam2(SAM_CONFIG, str(sam_path), device="cuda"),
-    )
+    return unet_path, sam_path
+
+
+@lru_cache(maxsize=1)
+def sam_model():
+    """SAM 2.1 Large on CUDA.
+
+    On a ZeroGPU Space it is built on the CPU and moved with .to("cuda") at
+    startup, the pattern ZeroGPU's CUDA emulation supports.
+    """
+    from sam2.build_sam import build_sam2
+
+    _, sam_path = checkpoints()
+    if ON_SPACE:
+        return build_sam2(SAM_CONFIG, str(sam_path), device="cpu").to("cuda")
+    return build_sam2(SAM_CONFIG, str(sam_path), device="cuda")
+
+
+@lru_cache(maxsize=1)
+def unet_model():
+    """The U-Net, built on CUDA. On a ZeroGPU Space, call it only inside a GPU function."""
+    import keras
+
+    import segmenteveryforam as sef
+
+    unet_path, _ = checkpoints()
+    with keras.device("cuda"):
+        return sef.load_unet(unet_path)
+
+
+def models():
+    """The U-Net and SAM, both on CUDA."""
+    return unet_model(), sam_model()
 
 
 @gpu(duration=60)
@@ -122,8 +152,11 @@ def detect_specimens(image):
     """
     import segmenteveryforam as sef
 
+    import keras
+
     unet, sam = models()
-    found, prediction, boxes = sef.predict_with_box_prompts(image, unet, sam)
+    with keras.device("cuda"):  # Keras puts the U-Net's inputs on the GPU
+        found, prediction, boxes = sef.predict_with_box_prompts(image, unet, sam)
     prediction = (np.clip(prediction, 0, 1) * 255).astype(np.uint8)  # 8-bit saves memory
     return found, prediction, np.asarray(boxes, dtype=np.float32).reshape(-1, 4)
 
@@ -134,7 +167,7 @@ def sam_outline(image, x, y):
     import segmenteveryforam as sef
     from sam2.sam2_image_predictor import SAM2ImagePredictor
 
-    predictor = SAM2ImagePredictor(models()[1])
+    predictor = SAM2ImagePredictor(sam_model())
     predictor.set_image(image)
     sx, sy, _ = sef.one_point_prompt(x, y, image, predictor)
     return np.asarray(sx, dtype=float), np.asarray(sy, dtype=float)
@@ -637,12 +670,12 @@ def build_app():
 
 if __name__ == "__main__":
     if ON_SPACE:
-        # ZeroGPU wants models on "cuda" at startup, not inside GPU functions.
-        # If that fails, they load on first use inside the GPU function instead.
+        # Download both checkpoints and put SAM on "cuda" at startup, as ZeroGPU
+        # recommends. The U-Net is built inside the GPU functions (see ON_SPACE).
         try:
-            models()
+            sam_model()
         except Exception as error:  # pragma: no cover - only on Hugging Face
-            print(f"Loading the models at startup failed ({error}); they will load on first use.")
+            print(f"Loading SAM at startup failed ({error}); it will load on first use.")
         build_app().launch(max_file_size="50mb")  # Hugging Face sets the address and port
     else:
         build_app().launch(server_name="127.0.0.1", share=False, max_file_size="50mb")
