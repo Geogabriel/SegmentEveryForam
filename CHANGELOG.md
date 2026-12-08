@@ -14,6 +14,11 @@ point, see the
 
 ### Added
 
+- `plot_labelled_specimens` draws the specimens numbered by `foram_id`, and
+  `plot_segmentation_steps` draws the U-Net prediction, the box prompts and
+  SAM's masks side by side (new `segmenteveryforam.figures` module). The web
+  app's and the Colab notebook's ZIP exports now include both figures as
+  `labelled_specimens.png` and `segmentation_steps.png`.
 - `remove_nested_polygons` drops small masks that lie almost entirely (95% by
   default) inside a larger mask, such as a bright spot or a single chamber
   that SAM outlined separately. Masks inside a larger one are kept when
