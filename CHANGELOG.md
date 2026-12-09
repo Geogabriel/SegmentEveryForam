@@ -10,25 +10,15 @@ SegmentEveryForam was created from
 point, see the
 [Segmenteverygrain changelog](https://github.com/zsylvester/segmenteverygrain/blob/main/CHANGELOG.md).
 
-## [Unreleased]
-
-### Changed
-
-- **Add a specimen with a box** takes four clicks, one on each corner of the
-  box, instead of two opposite corners. The corners show as cyan dots, and the
-  box is drawn as soon as two are placed. SAM uses the rectangle around all
-  four clicks, so the order does not matter, and clicking the specimen's left,
-  right, top and bottom edges works too.
-- The pointer over the review image is the normal arrow instead of a
-  crosshair, which makes the ends of a scale bar easier to click.
-
 ## [0.3.1] - 2026-12-08
 
 ### Added
 
-- The browser prototype has an **Add a specimen with a box** tool: click two
-  opposite corners of a box around a missed specimen, and SAM outlines what is
-  inside, as in the automatic segmentation. It helps when one click outlines
+- The browser prototype has an **Add a specimen with a box** tool: click the
+  four corners of a box around a missed specimen, and SAM outlines what is
+  inside, as in the automatic segmentation. The corners show as cyan dots and
+  the box is drawn once two are placed; SAM uses the rectangle around all four
+  clicks, so their order does not matter. It helps when one click outlines
   only one chamber; the one-click tool's message now points to it.
 - The README has a "Try it live" badge for the Hugging Face Space.
 - The browser prototype runs on a Hugging Face ZeroGPU Space, live at
@@ -44,6 +34,8 @@ point, see the
 
 ### Changed
 
+- The pointer over the review image is the normal arrow instead of a
+  crosshair, which makes the ends of a scale bar easier to click.
 - SAM 2 is installed from Meta's GitHub repository
   (`SAM-2 @ git+https://github.com/facebookresearch/sam2.git`) in
   `setup.py`, `requirements.txt` and both conda environment files. They used
