@@ -73,7 +73,7 @@ from .plotting import (
     plot_morphometric_profile,
 )
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 from .figures import plot_labelled_specimens, plot_segmentation_steps  # noqa: E402
 from .provenance import (  # noqa: E402  (needs __version__)

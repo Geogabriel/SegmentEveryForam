@@ -10,7 +10,7 @@ SegmentEveryForam was created from
 point, see the
 [Segmenteverygrain changelog](https://github.com/zsylvester/segmenteverygrain/blob/main/CHANGELOG.md).
 
-## [Unreleased]
+## [0.3.1] - 2026-12-08
 
 ### Added
 
@@ -19,11 +19,13 @@ point, see the
   inside, as in the automatic segmentation. It helps when one click outlines
   only one chamber; the one-click tool's message now points to it.
 - The README has a "Try it live" badge for the Hugging Face Space.
-- The browser prototype can run on a Hugging Face ZeroGPU Space. Its two GPU
-  steps, `detect_specimens` (U-Net and SAM box prompts) and `sam_outline`
-  (adding a missed specimen), are `@spaces.GPU` functions; inside a Space
-  (`SPACE_ID` set) the models load on CUDA at startup and Hugging Face picks
-  the address. Outside a Space nothing changes.
+- The browser prototype runs on a Hugging Face ZeroGPU Space, live at
+  <https://huggingface.co/spaces/Geogabriel/SegmentEveryForam>. Its GPU steps,
+  `detect_specimens` (U-Net and SAM box prompts), `sam_outline` (adding a
+  specimen with one click) and `sam_box_outline` (adding one with a box), are
+  `@spaces.GPU` functions that build the models on the GPU. Inside a Space
+  (`SPACE_ID` set) startup only downloads the checkpoints, and Hugging Face
+  picks the address. Outside a Space nothing changes.
 - `tools/build_space.py` assembles the Space's files (app, package, examples,
   requirements and card) in `space_build/`; `docs/huggingface_space.md`
   explains how to create and update the Space.
@@ -241,7 +243,7 @@ First release of SegmentEveryForam.
 - The Segmenteverygrain JOSS paper sources (`paper/`) and the workflow that
   built them. The paper is cited in the README and `CITATION.cff`.
 
-[Unreleased]: https://github.com/Geogabriel/SegmentEveryForam/compare/v0.3.0...HEAD
+[0.3.1]: https://github.com/Geogabriel/SegmentEveryForam/releases/tag/v0.3.1
 [0.3.0]: https://github.com/Geogabriel/SegmentEveryForam/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Geogabriel/SegmentEveryForam/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Geogabriel/SegmentEveryForam/releases/tag/v0.1.0
