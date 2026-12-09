@@ -10,6 +10,23 @@ SegmentEveryForam was created from
 point, see the
 [Segmenteverygrain changelog](https://github.com/zsylvester/segmenteverygrain/blob/main/CHANGELOG.md).
 
+## [Unreleased]
+
+### Added
+
+- The browser prototype has a **Merge two masks** tool: click two masks to join
+  them into one specimen, for example when SAM outlined the final chamber
+  separately. A gap of up to 16 pixels between the masks is closed; masks
+  further apart are refused.
+- The browser prototype has a **Fix a mask (brush and eraser)** tool: clicking
+  a mask opens it, enlarged, in a mask editor. Green paint adds to the mask,
+  red paint cuts it away, and the editor's eraser removes paint. **Apply mask
+  edits** updates the mask; when a cut splits it, each piece at least 5% of the
+  largest becomes its own specimen, and smaller crumbs are dropped. Both tools
+  work with **Undo last edit**.
+- The processing log's `review` section has `mask_edits`, counting merged,
+  fixed and split-off masks.
+
 ## [0.3.1] - 2026-12-08
 
 ### Added
