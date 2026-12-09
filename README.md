@@ -18,6 +18,12 @@ It is built on [Segmenteverygrain](https://github.com/zsylvester/segmenteverygra
 
 > **Development status:** SegmentEveryForam is currently under active development.
 
+## Demo
+
+https://github.com/user-attachments/assets/80923e61-fa00-495a-83e2-f1c10351fb63
+
+A 70-second walkthrough on the [live Space](https://huggingface.co/spaces/Geogabriel/SegmentEveryForam): segment an example image, remove and re-add a mask, trim a mask with the brush, check the measurements, and export the results.
+
 ## Choose a workflow
 
 | Workflow | Interface | Where the models run |
