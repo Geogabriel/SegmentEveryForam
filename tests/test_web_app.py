@@ -334,25 +334,34 @@ class TestBoxTool(unittest.TestCase):
     def tearDown(self):
         web_app.sam_box_outline = self.original
 
-    def test_two_clicks_add_a_specimen(self):
-        result = web_app.edit(self.session, web_app.BOX, None, None, click(60, 140))
-        self.assertEqual(self.session['box_start'], (60, 140))
-        self.assertIn('opposite corner', result[3])
-        self.assertEqual(self.session['history'], [])  # the first corner is not an edit
-        web_app.edit(self.session, web_app.BOX, None, None, click(140, 60))
-        self.assertEqual(self.calls, [(60, 60, 140, 140)])  # corners sorted into x0, y0, x1, y1
+    def test_four_clicks_add_a_specimen(self):
+        for n, (x, y) in enumerate([(60, 140), (140, 140), (140, 60)], start=1):
+            result = web_app.edit(self.session, web_app.BOX, None, None, click(x, y))
+            self.assertEqual(len(self.session['box_points']), n)
+            self.assertIn(f'Corner {n} of 4', result[3])
+        self.assertEqual(self.session['history'], [])  # corners are not edits
+        self.assertEqual(self.calls, [])
+        web_app.edit(self.session, web_app.BOX, None, None, click(62, 58))
+        self.assertEqual(self.calls, [(60, 58, 140, 140)])  # rectangle around all four clicks
         self.assertEqual(len(self.session['polygons']), 2)
-        self.assertIsNone(self.session['box_start'])
+        self.assertEqual(self.session['box_points'], [])
         web_app.undo(self.session)
         self.assertEqual(len(self.session['polygons']), 1)
 
     def test_tiny_box_is_refused(self):
-        web_app.edit(self.session, web_app.BOX, None, None, click(50, 50))
+        for x, y in [(50, 50), (52, 50), (52, 51)]:
+            web_app.edit(self.session, web_app.BOX, None, None, click(x, y))
         with self.assertRaises(gr.Error):
-            web_app.edit(self.session, web_app.BOX, None, None, click(52, 51))
-        self.assertIsNone(self.session['box_start'])
+            web_app.edit(self.session, web_app.BOX, None, None, click(50, 51))
+        self.assertEqual(self.session['box_points'], [])
 
     def test_other_tools_cancel_a_half_drawn_box(self):
         web_app.edit(self.session, web_app.BOX, None, None, click(50, 50))
+        web_app.edit(self.session, web_app.BOX, None, None, click(150, 50))
+        web_app.review_image(self.session)  # draws the partial box
         web_app.edit(self.session, web_app.REVIEW, None, None, click(150, 150))
-        self.assertIsNone(self.session['box_start'])
+        self.assertEqual(self.session['box_points'], [])
+
+    def test_review_image_uses_an_arrow_cursor(self):
+        self.assertIn('cursor: default', web_app.CSS)
+        self.assertIn('#review-image', web_app.CSS)

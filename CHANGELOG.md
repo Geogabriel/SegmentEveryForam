@@ -10,6 +10,18 @@ SegmentEveryForam was created from
 point, see the
 [Segmenteverygrain changelog](https://github.com/zsylvester/segmenteverygrain/blob/main/CHANGELOG.md).
 
+## [Unreleased]
+
+### Changed
+
+- **Add a specimen with a box** takes four clicks, one on each corner of the
+  box, instead of two opposite corners. The corners show as cyan dots, and the
+  box is drawn as soon as two are placed. SAM uses the rectangle around all
+  four clicks, so the order does not matter, and clicking the specimen's left,
+  right, top and bottom edges works too.
+- The pointer over the review image is the normal arrow instead of a
+  crosshair, which makes the ends of a scale bar easier to click.
+
 ## [0.3.1] - 2026-12-08
 
 ### Added
