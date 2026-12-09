@@ -365,3 +365,131 @@ class TestBoxTool(unittest.TestCase):
     def test_review_image_uses_an_arrow_cursor(self):
         self.assertIn('cursor: default', web_app.CSS)
         self.assertIn('#review-image', web_app.CSS)
+
+
+def new_session(polygons, size=200):
+    return {'image': np.zeros((size, size, 3), dtype=np.uint8), 'name': 'x.png', 'polygons': list(polygons),
+            'points': [], 'history': [], 'selected': None, 'directory': None}
+
+
+class TestMergeTool(unittest.TestCase):
+
+    def test_touching_masks_merge_into_one(self):
+        session = new_session([shapely.box(10, 10, 50, 50), shapely.box(150, 150, 190, 190),
+                               shapely.box(50, 10, 90, 50)])
+        result = web_app.edit(session, web_app.MERGE, None, None, click(70, 30))
+        self.assertIn('Specimen 3 selected', result[3])
+        self.assertEqual(session['history'], [])  # picking the first mask is not an edit
+        result = web_app.edit(session, web_app.MERGE, None, None, click(30, 30))
+        self.assertEqual(len(session['polygons']), 2)
+        self.assertAlmostEqual(session['polygons'][0].area, 80 * 40)
+        self.assertEqual(session['polygons'][0].geom_type, 'Polygon')
+        self.assertEqual(session['mask_edits'], {'merged': 1})
+        self.assertIn('Merged specimens 3 and 1 into specimen 1', result[3])
+        web_app.undo(session)
+        self.assertEqual(len(session['polygons']), 3)
+        self.assertEqual(session['mask_edits'], {})
+
+    def test_small_gap_is_bridged_but_far_masks_are_refused(self):
+        merged = web_app.merge_polygons(shapely.box(0, 0, 40, 40), shapely.box(44, 0, 84, 40))
+        self.assertEqual(merged.geom_type, 'Polygon')
+        self.assertAlmostEqual(merged.bounds[0], 0, places=6)
+        self.assertAlmostEqual(merged.bounds[2], 84, places=6)
+        self.assertIsNone(web_app.merge_polygons(shapely.box(0, 0, 40, 40), shapely.box(100, 0, 140, 40)))
+        session = new_session([shapely.box(0, 0, 40, 40), shapely.box(100, 0, 140, 40)])
+        web_app.edit(session, web_app.MERGE, None, None, click(20, 20))
+        with self.assertRaises(gr.Error):
+            web_app.edit(session, web_app.MERGE, None, None, click(120, 20))
+        self.assertEqual(len(session['polygons']), 2)
+        self.assertIsNone(session['merge_first'])
+
+    def test_clicking_the_same_mask_again_cancels(self):
+        session = new_session([shapely.box(0, 0, 40, 40)])
+        web_app.edit(session, web_app.MERGE, None, None, click(20, 20))
+        result = web_app.edit(session, web_app.MERGE, None, None, click(21, 21))
+        self.assertIn('cancelled', result[3])
+        self.assertIsNone(session['merge_first'])
+
+
+def paint(shape, rows, cols, color):
+    layer = np.zeros((*shape, 4), dtype=np.uint8)
+    rgb = tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
+    layer[rows, cols] = (*rgb, 255)
+    return layer
+
+
+class TestMaskEditor(unittest.TestCase):
+
+    def setUp(self):
+        self.session = new_session([shapely.box(150, 150, 190, 190), shapely.box(60, 60, 120, 100)])
+        result = web_app.edit(self.session, web_app.FIX, None, None, click(90, 80))
+        self.assertIn('Specimen 2 is open', result[3])
+        self.bounds = self.session['fixing']['bounds']
+        self.shape = (self.bounds[3] - self.bounds[1], self.bounds[2] - self.bounds[0])
+        x0, y0 = self.bounds[:2]
+        self.at = lambda y_from, y_to, x_from, x_to: (slice(y_from - y0, y_to - y0), slice(x_from - x0, x_to - x0))
+
+    def test_editor_opens_with_an_enlarged_picture_once(self):
+        box, value = web_app.fix_editor(self.session)
+        self.assertTrue(box['visible'])
+        self.assertEqual(max(value['background'].shape[:2]), web_app.EDITOR_SIZE)
+        box, value = web_app.fix_editor(self.session)  # already open: leave the paint alone
+        self.assertNotIn('visible', box if isinstance(box, dict) else {})
+        self.assertNotIn('background', value)
+
+    def test_green_paint_adds_to_the_mask(self):
+        layer = paint(self.shape, *self.at(60, 100, 120, 140), web_app.ADD_PAINT)
+        result = web_app.apply_fix(self.session, {'layers': [layer]})
+        self.assertAlmostEqual(self.session['polygons'][1].area, 80 * 40, delta=40)
+        self.assertEqual(len(self.session['polygons']), 2)
+        self.assertEqual(self.session['mask_edits'], {'fixed': 1})
+        self.assertFalse(result[5]['visible'])
+        web_app.undo(self.session)
+        self.assertEqual(self.session['polygons'][1], shapely.box(60, 60, 120, 100))
+
+    def test_enlarged_paint_is_scaled_back(self):
+        layer = paint(self.shape, *self.at(60, 100, 120, 140), web_app.ADD_PAINT)
+        big = np.asarray(web_app.Image.fromarray(layer).resize(
+            (self.shape[1] * 3, self.shape[0] * 3), web_app.Image.Resampling.NEAREST))
+        web_app.apply_fix(self.session, {'layers': [big]})
+        self.assertAlmostEqual(self.session['polygons'][1].area, 80 * 40, delta=60)
+
+    def test_red_cut_through_the_middle_splits_into_two_specimens(self):
+        layer = paint(self.shape, *self.at(55, 105, 88, 92), web_app.CUT_PAINT)
+        result = web_app.apply_fix(self.session, {'layers': [layer]})
+        self.assertEqual(len(self.session['polygons']), 3)
+        self.assertIn('2 pieces', result[3])
+        self.assertIn('specimen 3', result[3])
+        self.assertEqual(self.session['mask_edits'], {'fixed': 1, 'split_off': 1})
+        areas = sorted(p.area for p in self.session['polygons'][1:])
+        self.assertAlmostEqual(areas[0], 28 * 40, delta=40)
+
+    def test_crumbs_from_a_cut_are_dropped(self):
+        # Cutting off a 2 x 2 px corner leaves a crumb far below MIN_PIECE_FRACTION.
+        layer = paint(self.shape, *self.at(55, 105, 62, 64), web_app.CUT_PAINT)
+        layer[self.at(62, 105, 55, 64)] = 0
+        layer[self.at(60, 62, 55, 64)] = (255, 23, 68, 255)
+        web_app.apply_fix(self.session, {'layers': [layer]})
+        self.assertEqual(len(self.session['polygons']), 2)
+
+    def test_cutting_everything_or_painting_nothing_is_refused(self):
+        with self.assertRaises(gr.Error):
+            web_app.apply_fix(self.session, {'layers': []})
+        layer = paint(self.shape, slice(None), slice(None), web_app.CUT_PAINT)
+        with self.assertRaises(gr.Error):
+            web_app.apply_fix(self.session, {'layers': [layer]})
+        self.assertEqual(len(self.session['polygons']), 2)
+
+    def test_stale_editor_is_refused_after_the_masks_change(self):
+        web_app.edit(self.session, web_app.REMOVE, None, None, click(170, 170))
+        layer = paint(self.shape, *self.at(60, 100, 120, 140), web_app.ADD_PAINT)
+        with self.assertRaises(gr.Error):
+            web_app.apply_fix(self.session, {'layers': [layer]})
+
+    def test_other_tools_and_cancel_close_the_editor(self):
+        web_app.edit(self.session, web_app.REVIEW, None, None, click(5, 5))
+        self.assertIsNone(self.session['fixing'])
+        box, _ = web_app.fix_editor(self.session)
+        self.assertFalse(box['visible'])
+        session, box = web_app.close_fix(self.session)
+        self.assertFalse(box['visible'])

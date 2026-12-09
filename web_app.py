@@ -58,6 +58,8 @@ REVIEW = "Inspect masks"
 ADD = "Add a missed specimen"
 BOX = "Add a specimen with a box"
 REMOVE = "Remove a mask"
+MERGE = "Merge two masks"
+FIX = "Fix a mask (brush and eraser)"
 CALIBRATE = "Mark scale-bar endpoints"
 # Example images, with their scale bars and (optionally) stored masks, so
 # visitors can try the app without their own image.
@@ -396,17 +398,24 @@ UNDO_LIMIT = 50
 def remember(session):
     """Save the masks and scale-bar points before an edit so it can be undone."""
     history = session.setdefault("history", [])
-    history.append((list(session["polygons"]), list(session["points"]), list(session.get("size_filters", []))))
+    history.append((list(session["polygons"]), list(session["points"]), list(session.get("size_filters", [])),
+                    dict(session.get("mask_edits", {}))))
     del history[:-UNDO_LIMIT]
-    # Mask numbers can change, so drop the highlight.
+    # Mask numbers can change, so drop the highlight and any half-finished edit.
     session["selected"] = None
+    session["merge_first"] = None
+    session["fixing"] = None
 
 
 def undo(session, scale_um=None, pixels_per_meter=None):
     if not session or not session.get("history"):
         raise gr.Error("There is nothing to undo.")
-    session["polygons"], session["points"], session["size_filters"] = session["history"].pop()
+    snapshot = session["history"].pop()
+    session["polygons"], session["points"], session["size_filters"] = snapshot[:3]
+    session["mask_edits"] = dict(snapshot[3]) if len(snapshot) > 3 else {}
     session["selected"] = None
+    session["merge_first"] = None
+    session["fixing"] = None
     remaining = len(session["history"])
     return session, review_image(session), None, (
         f"Undid the last edit. {len(session['polygons'])} specimens in the current review"
@@ -485,8 +494,16 @@ def edit(session, mode, scale_um=None, pixels_per_meter=None, event: gr.SelectDa
     polygons = session["polygons"]
     if mode != BOX:
         session["box_points"] = []
+    if mode != MERGE:
+        session["merge_first"] = None
+    if mode != FIX:
+        session["fixing"] = None
     if mode == BOX:
         return add_with_box(session, x, y, scale_um, pixels_per_meter)
+    if mode == MERGE:
+        return merge_click(session, x, y, scale_um, pixels_per_meter)
+    if mode == FIX:
+        return start_fix(session, x, y, scale_um, pixels_per_meter)
     if mode == REVIEW:
         from shapely.geometry import Point
 
@@ -576,6 +593,224 @@ def add_with_box(session, x, y, scale_um=None, pixels_per_meter=None):
     return session, review_image(session), None, status, measurement_table(session, scale_um, pixels_per_meter)
 
 
+def mask_at(session, x, y):
+    """Index of the topmost mask covering pixel (x, y), or None."""
+    from shapely.geometry import Point
+
+    hits = [i for i, polygon in enumerate(session["polygons"]) if polygon.covers(Point(x, y))]
+    return hits[-1] if hits else None
+
+
+def count_edit(session, kind, number=1):
+    edits = session.setdefault("mask_edits", {})
+    edits[kind] = edits.get(kind, 0) + number
+
+
+def merge_polygons(first, second, max_gap=16):
+    """Join two masks into one polygon, closing a gap of up to ``max_gap`` pixels.
+
+    Returns None when the masks are further apart than that.
+    """
+    from shapely.ops import unary_union
+
+    merged = unary_union([first, second])
+    gap = 1
+    while merged.geom_type != "Polygon" and gap <= max_gap:
+        # Grow both masks, join them, then shrink back: this bridges a narrow gap
+        # without changing the outline elsewhere.
+        merged = unary_union([first.buffer(gap), second.buffer(gap)]).buffer(-gap)
+        gap *= 2
+    if merged.geom_type != "Polygon" or merged.is_empty:
+        return None
+    return merged
+
+
+def merge_click(session, x, y, scale_um=None, pixels_per_meter=None):
+    """First click picks a mask, the second click merges another mask into it."""
+    index = mask_at(session, x, y)
+    first = session.get("merge_first")
+    if index is None:
+        raise gr.Error("Click inside a mask to merge it.")
+    if first is None or first == index:
+        if first == index:  # clicking the same mask again cancels
+            session["merge_first"] = session["selected"] = None
+            return (session, review_image(session), gr.skip(), "Merge cancelled.", gr.skip())
+        session["merge_first"] = session["selected"] = index
+        return (session, review_image(session), gr.skip(),
+                f"Specimen {index + 1} selected. Click the mask to merge into it.",
+                measurement_table(session, scale_um, pixels_per_meter))
+    polygons = session["polygons"]
+    merged = merge_polygons(polygons[first], polygons[index])
+    if merged is None:
+        session["merge_first"] = session["selected"] = None
+        raise gr.Error("Those masks are too far apart to merge. Use the brush to join them, "
+                       f"or click \"{FIX}\".")
+    remember(session)
+    keep, drop = sorted((first, index))
+    polygons[keep] = merged
+    polygons.pop(drop)
+    count_edit(session, "merged")
+    session["selected"] = keep
+    status = (f"Merged specimens {first + 1} and {index + 1} into specimen {keep + 1}. "
+              f"{len(polygons)} specimens in the current review.")
+    return session, review_image(session), None, status, measurement_table(session, scale_um, pixels_per_meter)
+
+
+# Colours of the two brushes in the mask editor: paint green to add to the mask,
+# red to cut away from it. The editor's own eraser removes paint strokes.
+ADD_PAINT = "#00c853"
+CUT_PAINT = "#ff1744"
+# A piece left after cutting becomes its own specimen when it is at least this
+# fraction of the largest piece; smaller crumbs are dropped.
+MIN_PIECE_FRACTION = 0.05
+EDITOR_SIZE = 800  # longest side of the mask editor's picture, in pixels
+
+
+def fix_crop_bounds(session, polygon, margin=0.4, minimum=40):
+    """Pixel window around a mask, with room to paint around it."""
+    height, width = session["image"].shape[:2]
+    x0, y0, x1, y1 = polygon.bounds
+    pad = max(minimum, margin * max(x1 - x0, y1 - y0))
+    return (max(0, int(x0 - pad)), max(0, int(y0 - pad)),
+            min(width, int(math.ceil(x1 + pad))), min(height, int(math.ceil(y1 + pad))))
+
+
+def rasterize(polygon, bounds):
+    """Boolean mask of ``polygon`` in the window ``bounds`` (x0, y0, x1, y1).
+
+    A pixel is inside when its centre is, the same rule ``mask_to_polygons``
+    inverts, so an unpainted mask comes back unchanged.
+    """
+    from rasterio.features import rasterize as burn
+    from rasterio.transform import Affine
+
+    x0, y0, x1, y1 = bounds
+    return burn([(polygon, 1)], out_shape=(y1 - y0, x1 - x0), transform=Affine.translation(x0, y0),
+                fill=0, dtype=np.uint8).astype(bool)
+
+
+def mask_to_polygons(mask, bounds):
+    """Polygons, in image coordinates, of the connected parts of a window mask."""
+    from rasterio.features import shapes
+    from shapely.affinity import translate
+    from shapely.geometry import shape
+
+    x0, y0 = bounds[:2]
+    pieces = [translate(shape(geometry), x0, y0).simplify(0.5).buffer(0)
+              for geometry, value in shapes(mask.astype(np.uint8), mask=mask, connectivity=4) if value]
+    pieces = [piece for piece in pieces if piece.geom_type == "Polygon" and not piece.is_empty]
+    return sorted(pieces, key=lambda piece: piece.area, reverse=True)
+
+
+def fix_background(session, polygon, bounds):
+    """The image window shown in the mask editor, with the mask outlined."""
+    x0, y0, x1, y1 = bounds
+    window = Image.fromarray(session["image"][y0:y1, x0:x1]).convert("RGBA")
+    overlay = Image.new("RGBA", window.size)
+    draw = ImageDraw.Draw(overlay)
+    width = max(1, round(max(window.size) / 300))
+    parts = polygon.geoms if polygon.geom_type == "MultiPolygon" else [polygon]
+    for part in parts:
+        draw.polygon([(px - x0, py - y0) for px, py in part.exterior.coords],
+                     fill=(*HIGHLIGHT, 50), outline=(*HIGHLIGHT, 255), width=width)
+    # Show the window at about EDITOR_SIZE pixels, so small specimens are big
+    # enough to paint precisely; the paint is scaled back on Apply.
+    factor = EDITOR_SIZE / max(window.size)
+    shown = Image.alpha_composite(window, overlay).convert("RGB")
+    size = (max(1, round(window.size[0] * factor)), max(1, round(window.size[1] * factor)))
+    return np.asarray(shown.resize(size, Image.Resampling.LANCZOS))
+
+
+def start_fix(session, x, y, scale_um=None, pixels_per_meter=None):
+    """Open the clicked mask in the mask editor."""
+    index = mask_at(session, x, y)
+    if index is None:
+        raise gr.Error("Click inside the mask you want to fix.")
+    polygon = session["polygons"][index]
+    session["selected"] = index
+    session["fixing"] = {"index": index, "mask": polygon.wkb, "bounds": fix_crop_bounds(session, polygon)}
+    session["fix_opened"] = True
+    status = (f"Specimen {index + 1} is open in the mask editor below the table. Paint green to add to the "
+              "mask and red to cut it away, then click Apply mask edits.")
+    return session, review_image(session), gr.skip(), status, measurement_table(session, scale_um, pixels_per_meter)
+
+
+def fix_editor(session):
+    """Show the mask editor when a mask was just opened, hide it when none is open."""
+    fixing = session.get("fixing") if session else None
+    if not fixing:
+        return gr.update(visible=False), gr.skip()
+    if not session.pop("fix_opened", False):
+        return gr.skip(), gr.skip()
+    polygon = session["polygons"][fixing["index"]]
+    background = fix_background(session, polygon, fixing["bounds"])
+    return gr.update(visible=True), {"background": background, "layers": [], "composite": None}
+
+
+def paint_masks(layers, shape):
+    """Split the editor's paint into what to add (green) and what to cut (red)."""
+    add = np.zeros(shape, dtype=bool)
+    cut = np.zeros(shape, dtype=bool)
+    for layer in layers or []:
+        layer = np.asarray(layer)
+        if layer.ndim != 3 or layer.shape[2] < 4:
+            continue
+        if layer.shape[:2] != tuple(shape):  # the editor shows the window enlarged
+            layer = np.asarray(Image.fromarray(layer.astype(np.uint8)).resize(
+                (shape[1], shape[0]), Image.Resampling.NEAREST))
+        painted = layer[..., 3] > 0
+        red, green = layer[..., 0].astype(int), layer[..., 1].astype(int)
+        add |= painted & (green > red)
+        cut |= painted & (red >= green)
+    return add, cut
+
+
+def apply_fix(session, editor, scale_um=None, pixels_per_meter=None):
+    """Apply the brush strokes to the open mask; separate pieces become new specimens."""
+    fixing = session.get("fixing") if session else None
+    if not fixing:
+        raise gr.Error(f"Choose \"{FIX}\" and click a mask first.")
+    index = fixing["index"]
+    polygons = session["polygons"]
+    if index >= len(polygons) or polygons[index].wkb != fixing["mask"]:
+        session["fixing"] = None
+        raise gr.Error("The masks changed since this one was opened. Click the mask again.")
+    bounds = fixing["bounds"]
+    shape = (bounds[3] - bounds[1], bounds[2] - bounds[0])
+    add, cut = paint_masks((editor or {}).get("layers"), shape)
+    if not add.any() and not cut.any():
+        raise gr.Error("Paint on the mask first: green adds to it, red cuts it away.")
+    mask = (rasterize(polygons[index], bounds) | add) & ~cut
+    pieces = mask_to_polygons(mask, bounds)
+    if not pieces:
+        raise gr.Error("That would remove the whole mask. Use \"Remove a mask\" instead.")
+    pieces = [piece for piece in pieces if piece.area >= MIN_PIECE_FRACTION * pieces[0].area]
+    remember(session)
+    polygons[index] = pieces[0]
+    polygons.extend(pieces[1:])
+    count_edit(session, "fixed")
+    if len(pieces) > 1:
+        count_edit(session, "split_off", len(pieces) - 1)
+    session["selected"] = index
+    status = f"Updated specimen {index + 1}."
+    if len(pieces) > 1:
+        numbers = [str(number) for number in range(len(polygons) - len(pieces) + 2, len(polygons) + 1)]
+        if len(numbers) == 1:
+            status += f" The cut left 2 pieces, so the other one became specimen {numbers[0]}."
+        else:
+            status += (f" The cut left {len(pieces)} pieces, so the others became specimens "
+                       f"{', '.join(numbers[:-1])} and {numbers[-1]}.")
+    status += f" {len(polygons)} specimens in the current review."
+    return (session, review_image(session), None, status, measurement_table(session, scale_um, pixels_per_meter),
+            gr.update(visible=False))
+
+
+def close_fix(session):
+    if session:
+        session["fixing"] = None
+    return session, gr.update(visible=False)
+
+
 def positive(value, label):
     if value is None or not math.isfinite(value) or value <= 0:
         raise gr.Error(f"Enter a positive {label}.")
@@ -623,6 +858,7 @@ def export(session, sample, species, depth, age, scale_um, pixels_per_meter, cro
     provenance = session.get("provenance", {})
     review = sef.review_counts(session.get("initial", session["polygons"]), session["polygons"])
     review["size_filters"] = session.get("size_filters", [])
+    review["mask_edits"] = dict(session.get("mask_edits", {}))
     log = sef.make_processing_log(
         interface="web app", image=provenance.get("image"), models=dict(MODEL_INFO) or None,
         segmentation=provenance.get("segmentation"), review=review, calibration=calibration,
@@ -689,7 +925,7 @@ def build_app():
                     example_picker = gr.Examples(
                         [[str(EXAMPLES_DIR / name)] for name in examples], [example_image],
                         label="Or try an example (click a picture)", examples_per_page=len(examples))
-                mode = gr.Radio([REVIEW, ADD, BOX, REMOVE, CALIBRATE], value=REVIEW, label="Review tool")
+                mode = gr.Radio([REVIEW, ADD, BOX, REMOVE, MERGE, FIX, CALIBRATE], value=REVIEW, label="Review tool")
                 undo_button = gr.Button("Undo last edit")
                 scale = gr.Number(label="Printed scale-bar length (µm)", value=None)
                 known = gr.Number(label="Known calibration (pixels per meter, optional override)", value=None)
@@ -701,6 +937,19 @@ def build_app():
                                    elem_id="review-image")
                 status = gr.Textbox(label="Status", interactive=False)
                 table = gr.Dataframe(label="Measurements", interactive=False, max_height=400)
+                with gr.Group(visible=False) as fix_box:
+                    gr.Markdown("**Mask editor.** Paint green to add to the mask, red to cut it away. "
+                                "The eraser removes paint. A cut that splits the mask makes each "
+                                "piece its own specimen.")
+                    fix_canvas = gr.ImageEditor(
+                        label="Fix the mask", type="numpy", image_mode="RGBA", sources=(), transforms=(),
+                        layers=False, height=500, format="png",
+                        brush=gr.Brush(default_size=12, colors=[ADD_PAINT, CUT_PAINT],
+                                       default_color=ADD_PAINT, color_mode="fixed"),
+                        eraser=gr.Eraser(default_size=12))
+                    with gr.Row():
+                        apply_fix_button = gr.Button("Apply mask edits", variant="primary")
+                        cancel_fix_button = gr.Button("Cancel")
         with gr.Row():
             sample = gr.Textbox(label="Sample ID")
             species = gr.Textbox(label="Species")
@@ -710,16 +959,21 @@ def build_app():
         save = gr.Button("Export", variant="primary")
         download = gr.File(label="Results", interactive=False, file_count="multiple")
         run.click(segment, [upload, session], [session, preview, sample, scale, known, download, status, table],
-                  concurrency_id="workflow")
+                  concurrency_id="workflow").then(fix_editor, [session], [fix_box, fix_canvas])
         if examples:
             example_picker.load_input_event.then(
                 lambda path: path, [example_image], [upload]).then(
                 run_example, [example_image, session],
-                [session, preview, sample, scale, known, download, status, table], concurrency_id="workflow")
+                [session, preview, sample, scale, known, download, status, table], concurrency_id="workflow").then(
+                fix_editor, [session], [fix_box, fix_canvas])
         preview.select(edit, [session, mode, scale, known], [session, preview, download, status, table],
-                       concurrency_id="workflow")
+                       concurrency_id="workflow").then(fix_editor, [session], [fix_box, fix_canvas])
         undo_button.click(undo, [session, scale, known], [session, preview, download, status, table],
-                          concurrency_id="workflow")
+                          concurrency_id="workflow").then(fix_editor, [session], [fix_box, fix_canvas])
+        apply_fix_button.click(apply_fix, [session, fix_canvas, scale, known],
+                               [session, preview, download, status, table, fix_box], concurrency_id="workflow")
+        cancel_fix_button.click(close_fix, [session], [session, fix_box])
+        mode.change(close_fix, [session], [session, fix_box])
         table.select(select_row, [session, scale, known], [session, preview, status, table],
                      concurrency_id="workflow")
         for number in (scale, known):
