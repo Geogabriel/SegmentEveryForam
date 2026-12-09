@@ -219,12 +219,12 @@ def review_image(session):
     radius = 5 * unit
     for x, y in points:
         draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill="yellow", outline="black", width=unit)
-    corner = session.get("box_start")
-    if corner:  # first corner of a box being drawn
-        x, y = corner
-        arm = 14 * unit
-        draw.line((x - arm, y, x + arm, y), fill="cyan", width=2 * unit)
-        draw.line((x, y - arm, x, y + arm), fill="cyan", width=2 * unit)
+    corners = session.get("box_points") or []
+    if len(corners) >= 2:  # the box so far: the rectangle around the clicked corners
+        xs, ys = zip(*corners)
+        draw.rectangle((min(xs), min(ys), max(xs), max(ys)), outline="cyan", width=2 * unit)
+    for x, y in corners:
+        draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill="cyan", outline="black", width=unit)
     return canvas
 
 
@@ -484,7 +484,7 @@ def edit(session, mode, scale_um=None, pixels_per_meter=None, event: gr.SelectDa
         return skip
     polygons = session["polygons"]
     if mode != BOX:
-        session["box_start"] = None
+        session["box_points"] = []
     if mode == BOX:
         return add_with_box(session, x, y, scale_um, pixels_per_meter)
     if mode == REVIEW:
@@ -539,18 +539,27 @@ def edit(session, mode, scale_um=None, pixels_per_meter=None, event: gr.SelectDa
     return session, review_image(session), None, status, measurement_table(session, scale_um, pixels_per_meter)
 
 
+BOX_CLICKS = 4
+ORDINALS = ("first", "second", "third", "fourth")
+
+
 def add_with_box(session, x, y, scale_um=None, pixels_per_meter=None):
-    """First click: one corner of the box. Second click: the opposite corner, then SAM."""
-    start = session.get("box_start")
-    if start is None:
-        session["box_start"] = (x, y)
+    """Click the four corners of a box around a specimen; SAM outlines it after the fourth.
+
+    The box is the rectangle around the four clicks, so the corners can be clicked in
+    any order, and clicking the specimen's left, right, top and bottom edges works too.
+    """
+    corners = list(session.get("box_points") or []) + [(x, y)]
+    if len(corners) < BOX_CLICKS:
+        session["box_points"] = corners
         return (session, review_image(session), gr.skip(),
-                "Now click the opposite corner of a box around the specimen.", gr.skip())
-    session["box_start"] = None
-    x0, x1 = sorted((start[0], x))
-    y0, y1 = sorted((start[1], y))
+                f"Corner {len(corners)} of {BOX_CLICKS}. Click the {ORDINALS[len(corners)]} corner "
+                "of the box around the specimen.", gr.skip())
+    session["box_points"] = []
+    xs, ys = zip(*corners)
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
     if x1 - x0 < 5 or y1 - y0 < 5:
-        raise gr.Error("Draw a larger box: click one corner, then the opposite corner.")
+        raise gr.Error("Draw a larger box: click the four corners of a box around the specimen.")
     from shapely.geometry import Polygon, box
 
     sx, sy = sam_box_outline(session["image"], (x0, y0, x1, y1))
@@ -658,6 +667,11 @@ def export(session, sample, species, depth, age, scale_um, pixels_per_meter, cro
     )
 
 
+# Gradio shows a crosshair over clickable images; an ordinary arrow is easier to
+# place precisely, for example on the ends of a scale bar (its tip is the click point).
+CSS = "#review-image img, #review-image .selectable { cursor: default !important; }"
+
+
 def build_app():
     with gr.Blocks(title="SegmentEveryForam", delete_cache=(3600, 7200)) as app:
         session = gr.State(time_to_live=7200, delete_callback=clear_session)
@@ -683,7 +697,8 @@ def build_app():
                     min_size = gr.Number(label="Minimum size (µm, equivalent diameter)", value=None, scale=2)
                     remove_small_button = gr.Button("Remove smaller specimens", scale=1)
             with gr.Column(scale=3):
-                preview = gr.Image(label="Specimen masks", interactive=False, height=625, format="png")
+                preview = gr.Image(label="Specimen masks", interactive=False, height=625, format="png",
+                                   elem_id="review-image")
                 status = gr.Textbox(label="Status", interactive=False)
                 table = gr.Dataframe(label="Measurements", interactive=False, max_height=400)
         with gr.Row():
@@ -729,6 +744,6 @@ if __name__ == "__main__":
             checkpoints()
         except Exception as error:  # pragma: no cover - only on Hugging Face
             print(f"Downloading the checkpoints at startup failed ({error}); they will download on first use.")
-        build_app().launch(max_file_size="50mb")  # Hugging Face sets the address and port
+        build_app().launch(max_file_size="50mb", css=CSS)  # Hugging Face sets the address and port
     else:
-        build_app().launch(server_name="127.0.0.1", share=False, max_file_size="50mb")
+        build_app().launch(server_name="127.0.0.1", share=False, max_file_size="50mb", css=CSS)
