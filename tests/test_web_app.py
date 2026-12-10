@@ -688,3 +688,40 @@ class TestTags(unittest.TestCase):
         self.assertEqual(list(summary['class'].fillna('')), ['all specimens', 'planktic', 'benthic', ''])
         self.assertEqual(log['review']['classes']['counts'], {'planktic': 1, 'benthic': 1})
         self.assertEqual(log['review']['classes']['untagged'], 1)
+
+
+class TestTiming(unittest.TestCase):
+
+    def test_gpu_and_prompt_timing_reach_the_processing_log(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from PIL import Image
+        found = [shapely.Point(50, 50).buffer(20)]
+        timing = {'device': 'Test GPU', 'model_loading_s': 4.0, 'unet_and_sam_s': 6.5, 'gpu_step_s': 10.5,
+                  'megapixels': 0.0}
+        originals = web_app.detect_specimens, web_app.sam_outline
+        web_app.detect_specimens = lambda image: (found, np.zeros((100, 120), np.uint8),
+                                                  np.zeros((1, 4), np.float32), timing)
+        circle = shapely.Point(100, 70).buffer(10)
+        web_app.sam_outline = lambda image, x, y: (np.asarray(circle.exterior.xy[0]),
+                                                   np.asarray(circle.exterior.xy[1]))
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / 'tray.png'
+                Image.new('RGB', (120, 100)).save(path)
+                session, *_ = web_app.segment(str(path), None)
+                web_app.edit(session, web_app.ADD, None, None, click(100, 70))
+                _, files, _ = web_app.export(session, 'S1', '', None, None, None, 500e3, False)
+                log = json.loads(Path(files[-1]).read_text())
+        finally:
+            web_app.detect_specimens, web_app.sam_outline = originals
+        self.assertEqual(log['segmentation']['gpu_timing']['gpu_step_s'], 10.5)
+        self.assertIn('seconds', log['segmentation'])
+        prompts = log['review']['sam_prompt_timing']
+        self.assertEqual(prompts['prompts'], 1)
+        self.assertEqual(prompts['by_kind'], {'point': 1})
+        web_app.clear_session(session)
+
+    def test_no_prompts_no_timing(self):
+        self.assertIsNone(web_app.prompt_timing({'polygons': []}))

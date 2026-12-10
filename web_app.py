@@ -165,11 +165,46 @@ def detect_specimens(image):
 
     import keras
 
+    started = time.perf_counter()
     unet, sam = models()
+    loaded = time.perf_counter()
     with keras.device("cuda"):  # Keras puts the U-Net's inputs on the GPU
         found, prediction, boxes = sef.predict_with_box_prompts(image, unet, sam)
     prediction = (np.clip(prediction, 0, 1) * 255).astype(np.uint8)  # 8-bit saves memory
-    return found, prediction, np.asarray(boxes, dtype=np.float32).reshape(-1, 4)
+    finished = time.perf_counter()
+    # Time spent inside the GPU step, to size the ZeroGPU durations requested above.
+    timing = {"device": gpu_name(), "model_loading_s": round(loaded - started, 2),
+              "unet_and_sam_s": round(finished - loaded, 2), "gpu_step_s": round(finished - started, 2),
+              "megapixels": round(image.shape[0] * image.shape[1] / 1e6, 1)}
+    print(f"[timing] detection {timing}", flush=True)
+    return found, prediction, np.asarray(boxes, dtype=np.float32).reshape(-1, 4), timing
+
+
+def gpu_name():
+    """Name of the GPU in use, or "cpu"."""
+    try:
+        import torch
+
+        return torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu"
+    except Exception:  # noqa: BLE001 - timing must never break segmentation
+        return "unknown"
+
+
+def record_prompt_time(session, kind, seconds):
+    """Keep how long each SAM prompt took, as the user saw it (including GPU allocation)."""
+    session.setdefault("prompt_seconds", []).append((kind, round(seconds, 2)))
+    print(f"[timing] {kind} prompt {seconds:.2f} s", flush=True)
+
+
+def prompt_timing(session):
+    """Summary of the SAM prompt times for the processing log."""
+    times = [seconds for _, seconds in session.get("prompt_seconds", [])]
+    if not times:
+        return None
+    return {"prompts": len(times), "mean_s": round(float(np.mean(times)), 2),
+            "max_s": round(float(np.max(times)), 2),
+            "by_kind": {kind: sum(1 for k, _ in session["prompt_seconds"] if k == kind)
+                        for kind in sorted({k for k, _ in session["prompt_seconds"]})}}
 
 
 @gpu(duration=20)
@@ -381,8 +416,9 @@ def segment(path, previous, polygons=None, points=(), scale_um=None):
     image = sef.load_image(str(path))
     started = time.perf_counter()
     image_sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+    gpu_timing = []
     if polygons is None:
-        found, prediction, boxes = detect_specimens(image)
+        found, prediction, boxes, *gpu_timing = detect_specimens(image)
         polygons, _, nested = sef.remove_nested_polygons(found)
         # Kept for the segmentation-steps figure in the export.
         detection = {"prediction": prediction, "boxes": boxes, "polygons": list(polygons),
@@ -394,6 +430,10 @@ def segment(path, previous, polygons=None, points=(), scale_um=None):
         detection = None
         segmentation = {"source": "stored example masks", "masks_from_file": len(polygons)}
     segmentation["seconds"] = round(time.perf_counter() - started, 2)
+    if gpu_timing:
+        # seconds is what the user waited (including any ZeroGPU queue);
+        # gpu_timing is the work inside the GPU step.
+        segmentation["gpu_timing"] = gpu_timing[0]
     session = {"image": image, "name": path.name, "polygons": list(polygons),
                "points": [tuple(point) for point in points], "history": [], "selected": None,
                "directory": None, "initial": list(polygons), "size_filters": [], "detection": detection,
@@ -758,7 +798,9 @@ def edit(session, mode, scale_um=None, pixels_per_meter=None, event: gr.SelectDa
         else:
             if hits:
                 raise gr.Error("Click an unmasked specimen to add it.")
+            asked = time.perf_counter()
             sx, sy = sam_outline(image, x, y)
+            record_prompt_time(session, "point", time.perf_counter() - asked)
             if len(sx) < 3:
                 raise gr.Error("SAM did not find a specimen at that point. Try the box tool instead.")
             polygon = Polygon(zip(sx, sy)).buffer(0)
@@ -799,7 +841,9 @@ def add_with_box(session, x, y, scale_um=None, pixels_per_meter=None):
         raise gr.Error("Draw a larger box: click the four corners of a box around the specimen.")
     from shapely.geometry import Polygon, box
 
+    asked = time.perf_counter()
     sx, sy = sam_box_outline(session["image"], (x0, y0, x1, y1))
+    record_prompt_time(session, "box", time.perf_counter() - asked)
     if len(sx) < 3:
         raise gr.Error("SAM did not find a specimen in that box.")
     polygon = Polygon(zip(sx, sy)).buffer(0)
@@ -1167,6 +1211,8 @@ def export(session, sample, species, depth, age, scale_um, pixels_per_meter, cro
     review = sef.review_counts(session.get("initial", session["polygons"]), session["polygons"])
     review["size_filters"] = session.get("size_filters", [])
     review["mask_edits"] = dict(session.get("mask_edits", {}))
+    if prompt_timing(session):
+        review["sam_prompt_timing"] = prompt_timing(session)
     if any(tags):
         review["classes"] = {"defined": list(class_list(session)),
                              "counts": {name: tags.count(name) for name in class_list(session) if name in tags},

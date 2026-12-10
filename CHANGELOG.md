@@ -63,6 +63,12 @@ point, see the
   `foram_id`, one summary row per class, and `review.classes` (classes,
   counts, untagged) in the processing log.
 
+- The processing log records timing for tuning ZeroGPU: `segmentation.gpu_timing`
+  (GPU name, model loading, U-Net and SAM, the whole GPU step, image size in
+  megapixels) next to `segmentation.seconds` (what the user waited, including
+  any ZeroGPU queue), and `review.sam_prompt_timing` (number, mean and longest
+  of the click and box prompts). The same numbers are printed as `[timing]`
+  lines in the Space logs.
 
 ### Changed
 
