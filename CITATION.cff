@@ -25,6 +25,9 @@ identifiers:
     value: 10.5281/zenodo.24554300
     description: Concept DOI for all versions of SegmentEveryForam
   - type: doi
+    value: 10.5281/zenodo.25074414
+    description: DOI for version 0.4.0
+  - type: doi
     value: 10.5281/zenodo.24991468
     description: DOI for version 0.3.1
   - type: doi
