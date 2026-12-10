@@ -93,6 +93,10 @@ point, see the
 
 ### Fixed
 
+- On the Space, the summary could still show values for an intermediate
+  scale-bar length (for example "50" while "500" was typed) after the table
+  had updated. The summary and histogram now use the calibration of the table
+  on screen, and are refreshed straight after every scale change.
 - Typing the printed scale-bar length quickly, for example "500", could leave
   the measurement table calibrated for an intermediate value ("50"), ten
   times off, while the summary showed the right numbers. Updates now always
