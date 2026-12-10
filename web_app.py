@@ -1453,12 +1453,16 @@ def build_app():
         table.select(select_row, [session, scale, known], [session, preview, status, table],
                      concurrency_id="workflow")
         for number in (scale, known):
-            number.input(refresh_table, [session, scale, known], [table], concurrency_id="workflow")
+            # always_last: while one update runs, later keystrokes are not dropped; the
+            # final value is always applied (typing "500" used to stop at "50").
+            number.input(refresh_table, [session, scale, known], [table], concurrency_id="workflow",
+                         trigger_mode="always_last")
         remove_small_button.click(remove_small, [session, min_size, scale, known],
                                   [session, preview, download, status, table], concurrency_id="workflow")
         analysis_inputs = [session, scale, known, histogram_choice, summary_group]
         analysis_outputs = [summary, histogram, summary_group, legend]
-        table.change(analysis, analysis_inputs, analysis_outputs, concurrency_id="workflow", show_progress="hidden")
+        table.change(analysis, analysis_inputs, analysis_outputs, concurrency_id="workflow", show_progress="hidden",
+                     trigger_mode="always_last")
         for control in (histogram_choice, summary_group):
             control.input(analysis, analysis_inputs, analysis_outputs, concurrency_id="workflow",
                           show_progress="hidden")
@@ -1472,7 +1476,7 @@ def build_app():
             [session, preview, status], concurrency_id="workflow")
         for bound in (filter_low, filter_high):
             bound.input(preview_filter, [session, filter_choice, filter_low, filter_high, scale, known],
-                        [session, preview, status], concurrency_id="workflow")
+                        [session, preview, status], concurrency_id="workflow", trigger_mode="always_last")
         filter_button.click(apply_filter, [session, filter_choice, filter_low, filter_high, scale, known],
                             [session, preview, download, status, table], concurrency_id="workflow")
         save.click(export, [session, sample, species, depth, age, scale, known, crops], [session, download, status], concurrency_id="workflow")

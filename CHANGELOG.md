@@ -88,6 +88,10 @@ point, see the
 
 ### Fixed
 
+- Typing the printed scale-bar length quickly, for example "500", could leave
+  the measurement table calibrated for an intermediate value ("50"), ten
+  times off, while the summary showed the right numbers. Updates now always
+  apply the last value typed (also for the summary and the filter limits).
 - The arrow pointer over the review image showed only when the app was
   started with `python web_app.py` or on the Space; launched any other way,
   for example `build_app().launch(share=True)` in Colab, it was still a
