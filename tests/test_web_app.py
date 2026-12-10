@@ -521,7 +521,7 @@ class TestSizeAnalysis(unittest.TestCase):
         self.assertGreater(row['Major axis (px)'], row['Max Feret (px)'])  # the ellipse overstates a rectangle
 
     def test_summary_has_mean_sd_median_and_95th_percentile(self):
-        summary, figure = web_app.analysis(self.session, None, 500e3, 'Max Feret diameter')
+        summary, plot = web_app.analysis(self.session, None, 500e3, 'Max Feret diameter')
         frame = summary.value
         self.assertEqual(frame['headers'], web_app.SUMMARY_COLUMNS)
         rows = {row[0]: row[1:] for row in frame['data']}
@@ -530,22 +530,26 @@ class TestSizeAnalysis(unittest.TestCase):
         self.assertAlmostEqual(mean, sum(values) / 2, places=3)
         self.assertAlmostEqual(p95, values[1] + 0.95 * (values[0] - values[1]), places=3)
         self.assertIn('Summary of 2 specimens', summary.label)
-        self.assertIsNotNone(figure)
+        self.assertEqual(plot.y_aggregate, 'count')
 
-    def test_histogram_uses_micrometres_and_marks_the_selected_specimen(self):
-        self.session['selected'] = 0
-        _, figure = web_app.analysis(self.session, None, 500e3, 'Min Feret diameter (sieve check)')
-        ax = figure.axes[0]
-        self.assertIn('µm', ax.get_xlabel())
-        self.assertIn('Min Feret', ax.get_xlabel())
-        self.assertTrue(any('selected 40' in text.get_text() for text in ax.get_legend().get_texts()))
-        _, figure = web_app.analysis(self.session, None, None, None)
-        self.assertIn('px', figure.axes[0].get_xlabel())
-        self.assertIn('Max Feret', figure.axes[0].get_xlabel())
+    def test_histogram_in_micrometres_or_pixels(self):
+        _, plot = web_app.analysis(self.session, None, 500e3, 'Min Feret diameter (sieve check)')
+        self.assertEqual(plot.x, 'Min Feret diameter (sieve check) (µm)')
+        values = sorted(plot.value['data'])
+        self.assertAlmostEqual(values[0][0], 40.0, places=3)  # 20 px at 0.5 px per µm
+        _, plot = web_app.analysis(self.session, None, None, None)
+        self.assertEqual(plot.x, 'Max Feret diameter (px)')
+
+    def test_dragging_across_the_histogram_outlines_specimens(self):
+        event = types.SimpleNamespace(index=[150, 250])
+        session, image, status = web_app.histogram_range(self.session, 'Max Feret diameter', None, 500e3, event)
+        self.assertEqual(session['marked'], {'kind': 'range', 'indices': [0]})  # 204 µm; the square is 113 µm
+        self.assertIn('1 specimen with Max Feret diameter (µm) between 150 and 250', status)
+        session, image, status = web_app.clear_marks(session)
+        self.assertIsNone(session['marked'])
 
     def test_empty_review(self):
-        summary, figure = web_app.analysis(new_session([]), None, None, None)
-        self.assertIsNone(figure)
+        summary, _ = web_app.analysis(new_session([]), None, None, None)
         self.assertEqual(summary.value['headers'], web_app.SUMMARY_COLUMNS)
 
     def test_compare_images(self):
@@ -558,3 +562,52 @@ class TestSizeAnalysis(unittest.TestCase):
         self.assertEqual(web_app.detection_seconds(small), 60)
         self.assertEqual(web_app.detection_seconds(np.zeros((6000, 8000, 1), np.uint8)), 120)  # capped
         self.assertEqual(web_app.detection_seconds(np.zeros((5000, 6000, 1), np.uint8)), 90)
+
+
+class TestMeasurementFilter(unittest.TestCase):
+
+    def setUp(self):
+        # Circularity: rectangle about 0.44, square about 0.785, a long sliver about 0.12.
+        self.session = new_session([shapely.box(10, 10, 110, 30), shapely.box(120, 120, 160, 160),
+                                    shapely.box(10, 100, 110, 104)])
+
+    def test_choosing_a_measurement_fills_the_current_range(self):
+        low, high = web_app.filter_range(self.session, 'Circularity')
+        self.assertLess(low, 0.15)
+        self.assertGreater(high, 0.78)
+
+    def test_preview_outlines_without_removing(self):
+        session, _, status = web_app.preview_filter(self.session, 'Circularity', 0.4, None)
+        self.assertEqual(session['marked'], {'kind': 'filter', 'indices': [2]})
+        self.assertEqual(len(session['polygons']), 3)
+        self.assertIn('1 specimen outside Circularity from 0.4 to –', status)
+        self.assertIn(': 3.', status)
+
+    def test_remove_outside_the_range_is_undoable_and_logged(self):
+        session, _, _, status, _ = web_app.apply_filter(self.session, 'Max Feret', None, 60)
+        self.assertEqual(len(session['polygons']), 1)  # only the 40 px square is at most 60 px across
+        entry = session['size_filters'][-1]
+        self.assertEqual(entry['measurement'], 'max_feret_diameter_mm')
+        self.assertEqual((entry['min'], entry['max'], entry['unit'], entry['removed']), (None, 60, 'px', 2))
+        self.assertIn('Removed 2 specimens', status)
+        web_app.undo(session)
+        self.assertEqual(len(session['polygons']), 3)
+        self.assertEqual(session['size_filters'], [])
+
+    def test_bad_ranges_are_refused(self):
+        with self.assertRaises(gr.Error):
+            web_app.apply_filter(self.session, 'Circularity', None, None)
+        with self.assertRaises(gr.Error):
+            web_app.apply_filter(self.session, 'Circularity', 0.8, 0.2)
+        session, _, _, status, _ = web_app.apply_filter(self.session, 'Circularity', 0.0, 1.0)
+        self.assertIn('No specimens are outside', status)
+        self.assertEqual(len(session['polygons']), 3)
+
+
+def test_filled_range_keeps_every_specimen():
+    session = new_session([shapely.Point(50, 50).buffer(20), shapely.Point(150, 150).buffer(23.3),
+                           shapely.box(10, 100, 47, 131)])
+    for choice in web_app.FILTER_CHOICES:
+        low, high = web_app.filter_range(session, choice)
+        _, _, status = web_app.preview_filter(session, choice, low, high)
+        assert session['marked']['indices'] == [], (choice, status)

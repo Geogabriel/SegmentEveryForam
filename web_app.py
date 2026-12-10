@@ -216,6 +216,12 @@ def review_image(session):
         draw.polygon(list(polygon.exterior.coords), fill=fill, outline=outline, width=width)
         for ring in polygon.interiors:
             draw.polygon(list(ring.coords), fill=(0, 0, 0, 0), outline=outline, width=width)
+    marked = session.get("marked") or {}
+    for index in marked.get("indices", []):
+        if index < len(session["polygons"]):
+            polygon = session["polygons"][index]
+            color = (*MARK_COLORS[marked.get("kind", "range")], 255)
+            draw.polygon(list(polygon.exterior.coords), outline=color, width=6 * unit)
     canvas = Image.alpha_composite(canvas, overlay).convert("RGB")
     draw = ImageDraw.Draw(canvas)
     font = label_font(16 * unit)
@@ -419,6 +425,7 @@ def remember(session):
     session["selected"] = None
     session["merge_first"] = None
     session["fixing"] = None
+    session["marked"] = None
 
 
 def undo(session, scale_um=None, pixels_per_meter=None):
@@ -427,6 +434,7 @@ def undo(session, scale_um=None, pixels_per_meter=None):
     snapshot = session["history"].pop()
     session["polygons"], session["points"], session["size_filters"] = snapshot[:3]
     session["mask_edits"] = dict(snapshot[3]) if len(snapshot) > 3 else {}
+    session["marked"] = None
     session["selected"] = None
     session["merge_first"] = None
     session["fixing"] = None
@@ -492,6 +500,10 @@ def check_scale_length(session, scale_um):
             f"{scale_um:g} µm, ignore this message.", duration=15)
 
 
+# Outline colours for specimens picked out on the histogram (range) and for
+# specimens a measurement filter would remove (filter).
+MARK_COLORS = {"range": (0, 220, 255), "filter": (255, 40, 40)}
+
 # Size measurements offered for the histogram; maximum Feret diameter is the
 # closest match to a hand-measured maximum diameter.
 HISTOGRAM_CHOICES = {
@@ -531,20 +543,146 @@ def size_histogram(data, ppm, choice, highlight_row=None, path=None):
     return sef.plot_size_distribution(values, f"{name} ({unit})", highlight=highlight, path=path)
 
 
+def histogram_values(data, ppm, choice):
+    """One size measurement per specimen: µm once calibrated, pixels before."""
+    column = HISTOGRAM_CHOICES.get(choice, "max_feret_diameter_mm")
+    name = next(name for name, value in HISTOGRAM_CHOICES.items() if value == column)
+    factor, unit = (1000, "µm") if ppm else (1, "px")
+    return data[column].to_numpy(dtype=float) * factor, f"{name} ({unit})"
+
+
+def interactive_histogram(values, label):
+    """A bar-plot histogram the user can drag across to pick out a size range."""
+    import pandas as pd
+
+    values = values[np.isfinite(values)]
+    width = None
+    if len(values) > 1 and np.ptp(values) > 0:
+        edges = np.histogram_bin_edges(values, bins="auto")
+        width = float(edges[1] - edges[0])
+        if len(edges) > 31:
+            width = float(np.ptp(values) / 30)
+    counts = np.histogram(values, bins=max(1, round(np.ptp(values) / width)) if width else 1)[0] if len(values) else [0]
+    return gr.BarPlot(value=pd.DataFrame({label: values}), x=label, y=label, x_bin=width or 1.0,
+                      y_aggregate="count", x_title=label, y_title="Number of specimens",
+                      y_lim=[0, max(counts) + 1])
+
+
 def analysis(session, scale_um=None, pixels_per_meter=None, choice=None):
     """Summary statistics and the size histogram of the current masks."""
     import pandas as pd
 
     if not session or not session["polygons"]:
-        return gr.Dataframe(value=pd.DataFrame(columns=SUMMARY_COLUMNS), label="Summary"), None
+        return (gr.Dataframe(value=pd.DataFrame(columns=SUMMARY_COLUMNS), label="Summary"),
+                gr.BarPlot(value=None))
     ppm = current_calibration(session, scale_um, pixels_per_meter)
     data = measurement_data(session, ppm)
     count = len(data)
     label = f"Summary of {count} specimen{'s' if count != 1 else ''}"
     if not ppm:
         label += " (pixels until the scale is set)"
-    figure = size_histogram(data, ppm, choice, session.get("selected"))
-    return gr.Dataframe(value=summary_table(data, ppm), label=label), figure
+    values, axis = histogram_values(data, ppm, choice)
+    return gr.Dataframe(value=summary_table(data, ppm), label=label), interactive_histogram(values, axis)
+
+
+def numbers_text(indices):
+    return ", ".join(str(index + 1) for index in sorted(indices))
+
+
+def histogram_range(session, choice, scale_um=None, pixels_per_meter=None, event: gr.SelectData = None):
+    """Outline the specimens inside the size range dragged across on the histogram."""
+    if not session or not session["polygons"] or event is None or not event.index:
+        return gr.skip(), gr.skip(), gr.skip()
+    low, high = sorted(float(value) for value in event.index[:2])
+    ppm = current_calibration(session, scale_um, pixels_per_meter)
+    values, axis = histogram_values(measurement_data(session, ppm), ppm, choice)
+    inside = [index for index, value in enumerate(values) if low <= value <= high]
+    session["marked"] = {"kind": "range", "indices": inside}
+    if inside:
+        status = (f"{len(inside)} specimen{'s' if len(inside) != 1 else ''} with {axis} between {low:.4g} "
+                  f"and {high:.4g}, outlined in cyan: {numbers_text(inside)}. Double-click the histogram to clear.")
+    else:
+        status = f"No specimens with {axis} between {low:.4g} and {high:.4g}."
+    return session, review_image(session), status
+
+
+def clear_marks(session):
+    if not session or not session.get("marked"):
+        return gr.skip(), gr.skip(), gr.skip()
+    session["marked"] = None
+    return session, review_image(session), "Cleared the outlined specimens."
+
+
+# Measurement filter: any column of the measurement table, in the table's units.
+FILTER_CHOICES = {name: (column, kind) for column, name, kind in TABLE_COLUMNS}
+
+
+def filter_values(session, choice, scale_um=None, pixels_per_meter=None):
+    """Values of one table column per specimen, and its unit, as shown in the table."""
+    column, kind = FILTER_CHOICES[choice]
+    ppm = current_calibration(session, scale_um, pixels_per_meter)
+    unit = {"area": "mm²" if ppm else "px²", "length": "mm" if ppm else "px", "ratio": ""}[kind]
+    return measurement_data(session, ppm)[column].to_numpy(dtype=float), unit
+
+
+def outside_range(values, low, high):
+    return [index for index, value in enumerate(values)
+            if (low is not None and value < low) or (high is not None and value > high)]
+
+
+def filter_range(session, choice, scale_um=None, pixels_per_meter=None):
+    """Fill the filter's bounds with the current smallest and largest values."""
+    if not session or not session["polygons"] or choice not in FILTER_CHOICES:
+        return gr.skip(), gr.skip()
+    values, _ = filter_values(session, choice, scale_um, pixels_per_meter)
+    decimals = 4 if FILTER_CHOICES[choice][1] != "area" else 5
+    # Round outwards, so the filled range keeps every specimen until it is narrowed.
+    step = 10 ** decimals
+    return (round(math.floor(float(np.nanmin(values)) * step) / step, decimals),
+            round(math.ceil(float(np.nanmax(values)) * step) / step, decimals))
+
+
+def preview_filter(session, choice, low, high, scale_um=None, pixels_per_meter=None):
+    """Outline in red the specimens outside the range, without removing them."""
+    if not session or not session["polygons"] or choice not in FILTER_CHOICES:
+        return gr.skip(), gr.skip(), gr.skip()
+    if low is not None and high is not None and low > high:
+        raise gr.Error("The lower limit is above the upper limit.")
+    values, unit = filter_values(session, choice, scale_um, pixels_per_meter)
+    outside = outside_range(values, low, high)
+    session["marked"] = {"kind": "filter", "indices": outside}
+    bounds = f"{choice} from {'–' if low is None else f'{low:g}'} to {'–' if high is None else f'{high:g}'} {unit}".strip()
+    if outside:
+        status = (f"{len(outside)} specimen{'s' if len(outside) != 1 else ''} outside {bounds}, outlined in red: "
+                  f"{numbers_text(outside)}. Select Remove specimens outside the range to delete them.")
+    else:
+        status = f"All {len(values)} specimens are within {bounds}."
+    return session, review_image(session), status
+
+
+def apply_filter(session, choice, low, high, scale_um=None, pixels_per_meter=None):
+    """Remove the specimens outside the range (undoable, recorded in the processing log)."""
+    if not session or not session["polygons"]:
+        raise gr.Error("Segment an image first.")
+    if choice not in FILTER_CHOICES:
+        raise gr.Error("Choose a measurement to filter by.")
+    if low is None and high is None:
+        raise gr.Error("Enter a lower limit, an upper limit, or both.")
+    if low is not None and high is not None and low > high:
+        raise gr.Error("The lower limit is above the upper limit.")
+    values, unit = filter_values(session, choice, scale_um, pixels_per_meter)
+    outside = set(outside_range(values, low, high))
+    if not outside:
+        session["marked"] = None
+        status = f"No specimens are outside that range of {choice}."
+        return session, review_image(session), gr.skip(), status, measurement_table(session, scale_um, pixels_per_meter)
+    remember(session)
+    session["polygons"] = [polygon for index, polygon in enumerate(session["polygons"]) if index not in outside]
+    session.setdefault("size_filters", []).append(
+        {"measurement": FILTER_CHOICES[choice][0], "min": low, "max": high, "unit": unit, "removed": len(outside)})
+    status = (f"Removed {len(outside)} specimen{'s' if len(outside) != 1 else ''} outside the range of {choice}; "
+              f"{len(session['polygons'])} remain. Undo last edit brings them back.")
+    return session, review_image(session), None, status, measurement_table(session, scale_um, pixels_per_meter)
 
 
 def compare_images(session):
@@ -1012,6 +1150,13 @@ def build_app():
                 with gr.Row():
                     min_size = gr.Number(label="Minimum size (µm, equivalent diameter)", value=None, scale=2)
                     remove_small_button = gr.Button("Remove smaller specimens", scale=1)
+                with gr.Accordion("Filter by measurement", open=False):
+                    filter_choice = gr.Dropdown(list(FILTER_CHOICES), value=None, label="Measurement",
+                                                info="Specimens outside the range are outlined in red before removal.")
+                    with gr.Row():
+                        filter_low = gr.Number(label="From", value=None)
+                        filter_high = gr.Number(label="To", value=None)
+                    filter_button = gr.Button("Remove specimens outside the range")
             with gr.Column(scale=3):
                 with gr.Tabs():
                     with gr.Tab("Review masks"):
@@ -1026,8 +1171,10 @@ def build_app():
                 summary = gr.Dataframe(label="Summary", interactive=False)
                 with gr.Row():
                     histogram_choice = gr.Dropdown(list(HISTOGRAM_CHOICES), value="Max Feret diameter",
-                                                   label="Size distribution", scale=1)
-                    histogram = gr.Plot(show_label=False, scale=2)
+                                                   label="Size distribution", scale=1,
+                                                   info="Drag across the bars to outline those specimens "
+                                                        "in the image; double-click the plot to clear.")
+                    histogram = gr.BarPlot(show_label=False, scale=2, height=300, elem_id="size-histogram")
                 with gr.Group(visible=False) as fix_box:
                     gr.Markdown("**Mask editor.** Paint green to add to the mask, red to cut it away. "
                                 "The eraser removes paint. A cut that splits the mask makes each "
@@ -1076,11 +1223,23 @@ def build_app():
         histogram_choice.change(analysis, [session, scale, known, histogram_choice], [summary, histogram],
                                 concurrency_id="workflow", show_progress="hidden")
         compare_tab.select(compare_images, [session], [slider], concurrency_id="workflow")
+        histogram.select(histogram_range, [session, histogram_choice, scale, known], [session, preview, status],
+                         concurrency_id="workflow")
+        histogram.double_click(clear_marks, [session], [session, preview, status], concurrency_id="workflow")
+        filter_choice.change(filter_range, [session, filter_choice, scale, known], [filter_low, filter_high],
+                             concurrency_id="workflow").then(
+            preview_filter, [session, filter_choice, filter_low, filter_high, scale, known],
+            [session, preview, status], concurrency_id="workflow")
+        for bound in (filter_low, filter_high):
+            bound.input(preview_filter, [session, filter_choice, filter_low, filter_high, scale, known],
+                        [session, preview, status], concurrency_id="workflow")
+        filter_button.click(apply_filter, [session, filter_choice, filter_low, filter_high, scale, known],
+                            [session, preview, download, status, table], concurrency_id="workflow")
         save.click(export, [session, sample, species, depth, age, scale, known, crops], [session, download, status], concurrency_id="workflow")
         # Gradio's number boxes show an empty initial value as 0, which users
         # could export as a real depth or age. Clearing them on load shows
         # them as blank.
-        app.load(lambda: (None,) * 5, outputs=[scale, known, depth, age, min_size])
+        app.load(lambda: (None,) * 7, outputs=[scale, known, depth, age, min_size, filter_low, filter_high])
     return app.queue()
 
 
