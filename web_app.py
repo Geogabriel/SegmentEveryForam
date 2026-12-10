@@ -220,7 +220,7 @@ def review_image(session):
     for index in marked.get("indices", []):
         if index < len(session["polygons"]):
             polygon = session["polygons"][index]
-            color = (*MARK_COLORS[marked.get("kind", "range")], 255)
+            color = (*MARK_COLORS[marked.get("kind", "filter")], 255)
             draw.polygon(list(polygon.exterior.coords), outline=color, width=6 * unit)
     canvas = Image.alpha_composite(canvas, overlay).convert("RGB")
     draw = ImageDraw.Draw(canvas)
@@ -500,9 +500,8 @@ def check_scale_length(session, scale_um):
             f"{scale_um:g} µm, ignore this message.", duration=15)
 
 
-# Outline colours for specimens picked out on the histogram (range) and for
-# specimens a measurement filter would remove (filter).
-MARK_COLORS = {"range": (0, 220, 255), "filter": (255, 40, 40)}
+# Outline colour for specimens a measurement filter would remove.
+MARK_COLORS = {"filter": (255, 40, 40)}
 
 # Size measurements offered for the histogram; maximum Feret diameter is the
 # closest match to a hand-measured maximum diameter.
@@ -543,74 +542,24 @@ def size_histogram(data, ppm, choice, highlight_row=None, path=None):
     return sef.plot_size_distribution(values, f"{name} ({unit})", highlight=highlight, path=path)
 
 
-def histogram_values(data, ppm, choice):
-    """One size measurement per specimen: µm once calibrated, pixels before."""
-    column = HISTOGRAM_CHOICES.get(choice, "max_feret_diameter_mm")
-    name = next(name for name, value in HISTOGRAM_CHOICES.items() if value == column)
-    factor, unit = (1000, "µm") if ppm else (1, "px")
-    return data[column].to_numpy(dtype=float) * factor, f"{name} ({unit})"
-
-
-def interactive_histogram(values, label):
-    """A bar-plot histogram the user can drag across to pick out a size range."""
-    import pandas as pd
-
-    values = values[np.isfinite(values)]
-    width = None
-    if len(values) > 1 and np.ptp(values) > 0:
-        edges = np.histogram_bin_edges(values, bins="auto")
-        width = float(edges[1] - edges[0])
-        if len(edges) > 31:
-            width = float(np.ptp(values) / 30)
-    counts = np.histogram(values, bins=max(1, round(np.ptp(values) / width)) if width else 1)[0] if len(values) else [0]
-    return gr.BarPlot(value=pd.DataFrame({label: values}), x=label, y=label, x_bin=width or 1.0,
-                      y_aggregate="count", x_title=label, y_title="Number of specimens",
-                      y_lim=[0, max(counts) + 1])
-
-
 def analysis(session, scale_um=None, pixels_per_meter=None, choice=None):
     """Summary statistics and the size histogram of the current masks."""
     import pandas as pd
 
     if not session or not session["polygons"]:
-        return (gr.Dataframe(value=pd.DataFrame(columns=SUMMARY_COLUMNS), label="Summary"),
-                gr.BarPlot(value=None))
+        return gr.Dataframe(value=pd.DataFrame(columns=SUMMARY_COLUMNS), label="Summary"), None
     ppm = current_calibration(session, scale_um, pixels_per_meter)
     data = measurement_data(session, ppm)
     count = len(data)
     label = f"Summary of {count} specimen{'s' if count != 1 else ''}"
     if not ppm:
         label += " (pixels until the scale is set)"
-    values, axis = histogram_values(data, ppm, choice)
-    return gr.Dataframe(value=summary_table(data, ppm), label=label), interactive_histogram(values, axis)
+    figure = size_histogram(data, ppm, choice, session.get("selected"))
+    return gr.Dataframe(value=summary_table(data, ppm), label=label), figure
 
 
 def numbers_text(indices):
     return ", ".join(str(index + 1) for index in sorted(indices))
-
-
-def histogram_range(session, choice, scale_um=None, pixels_per_meter=None, event: gr.SelectData = None):
-    """Outline the specimens inside the size range dragged across on the histogram."""
-    if not session or not session["polygons"] or event is None or not event.index:
-        return gr.skip(), gr.skip(), gr.skip()
-    low, high = sorted(float(value) for value in event.index[:2])
-    ppm = current_calibration(session, scale_um, pixels_per_meter)
-    values, axis = histogram_values(measurement_data(session, ppm), ppm, choice)
-    inside = [index for index, value in enumerate(values) if low <= value <= high]
-    session["marked"] = {"kind": "range", "indices": inside}
-    if inside:
-        status = (f"{len(inside)} specimen{'s' if len(inside) != 1 else ''} with {axis} between {low:.4g} "
-                  f"and {high:.4g}, outlined in cyan: {numbers_text(inside)}. Double-click the histogram to clear.")
-    else:
-        status = f"No specimens with {axis} between {low:.4g} and {high:.4g}."
-    return session, review_image(session), status
-
-
-def clear_marks(session):
-    if not session or not session.get("marked"):
-        return gr.skip(), gr.skip(), gr.skip()
-    session["marked"] = None
-    return session, review_image(session), "Cleared the outlined specimens."
 
 
 # Measurement filter: any column of the measurement table, in the table's units.
@@ -1171,10 +1120,8 @@ def build_app():
                 summary = gr.Dataframe(label="Summary", interactive=False)
                 with gr.Row():
                     histogram_choice = gr.Dropdown(list(HISTOGRAM_CHOICES), value="Max Feret diameter",
-                                                   label="Size distribution", scale=1,
-                                                   info="Drag across the bars to outline those specimens "
-                                                        "in the image; double-click the plot to clear.")
-                    histogram = gr.BarPlot(show_label=False, scale=2, height=300, elem_id="size-histogram")
+                                                   label="Size distribution", scale=1)
+                    histogram = gr.Plot(show_label=False, scale=2)
                 with gr.Group(visible=False) as fix_box:
                     gr.Markdown("**Mask editor.** Paint green to add to the mask, red to cut it away. "
                                 "The eraser removes paint. A cut that splits the mask makes each "
@@ -1223,9 +1170,6 @@ def build_app():
         histogram_choice.change(analysis, [session, scale, known, histogram_choice], [summary, histogram],
                                 concurrency_id="workflow", show_progress="hidden")
         compare_tab.select(compare_images, [session], [slider], concurrency_id="workflow")
-        histogram.select(histogram_range, [session, histogram_choice, scale, known], [session, preview, status],
-                         concurrency_id="workflow")
-        histogram.double_click(clear_marks, [session], [session, preview, status], concurrency_id="workflow")
         filter_choice.change(filter_range, [session, filter_choice, scale, known], [filter_low, filter_high],
                              concurrency_id="workflow").then(
             preview_filter, [session, filter_choice, filter_low, filter_high, scale, known],

@@ -41,15 +41,12 @@ point, see the
   **Size distribution** histogram under the measurements table, both updated
   after every edit. The histogram defaults to maximum Feret diameter in
   micrometres and can switch to the major axis, minimum Feret diameter or
-  equivalent diameter.
+  equivalent diameter; the median, the 95th percentile and the highlighted
+  specimen are marked on it.
 - A **Compare with original** tab above the review image, with a before/after
   slider between the bare photo and the masks.
 - Exports include the summary statistics (`foram_summary.csv`) and, in the
   ZIP, `size_distribution.png`.
-- In the browser prototype, the size histogram is interactive: drag across
-  the bars to outline the specimens in that size range in the image (cyan)
-  and list their numbers; double-click to clear. The exported
-  `size_distribution.png` is unchanged.
 - **Filter by measurement**: choose any column of the measurement table, set
   a range (filled with the current smallest and largest values), and the
   specimens outside it are outlined in red with their numbers listed before

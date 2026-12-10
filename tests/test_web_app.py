@@ -521,7 +521,7 @@ class TestSizeAnalysis(unittest.TestCase):
         self.assertGreater(row['Major axis (px)'], row['Max Feret (px)'])  # the ellipse overstates a rectangle
 
     def test_summary_has_mean_sd_median_and_95th_percentile(self):
-        summary, plot = web_app.analysis(self.session, None, 500e3, 'Max Feret diameter')
+        summary, figure = web_app.analysis(self.session, None, 500e3, 'Max Feret diameter')
         frame = summary.value
         self.assertEqual(frame['headers'], web_app.SUMMARY_COLUMNS)
         rows = {row[0]: row[1:] for row in frame['data']}
@@ -530,26 +530,22 @@ class TestSizeAnalysis(unittest.TestCase):
         self.assertAlmostEqual(mean, sum(values) / 2, places=3)
         self.assertAlmostEqual(p95, values[1] + 0.95 * (values[0] - values[1]), places=3)
         self.assertIn('Summary of 2 specimens', summary.label)
-        self.assertEqual(plot.y_aggregate, 'count')
+        self.assertIsNotNone(figure)
 
-    def test_histogram_in_micrometres_or_pixels(self):
-        _, plot = web_app.analysis(self.session, None, 500e3, 'Min Feret diameter (sieve check)')
-        self.assertEqual(plot.x, 'Min Feret diameter (sieve check) (µm)')
-        values = sorted(plot.value['data'])
-        self.assertAlmostEqual(values[0][0], 40.0, places=3)  # 20 px at 0.5 px per µm
-        _, plot = web_app.analysis(self.session, None, None, None)
-        self.assertEqual(plot.x, 'Max Feret diameter (px)')
-
-    def test_dragging_across_the_histogram_outlines_specimens(self):
-        event = types.SimpleNamespace(index=[150, 250])
-        session, image, status = web_app.histogram_range(self.session, 'Max Feret diameter', None, 500e3, event)
-        self.assertEqual(session['marked'], {'kind': 'range', 'indices': [0]})  # 204 µm; the square is 113 µm
-        self.assertIn('1 specimen with Max Feret diameter (µm) between 150 and 250', status)
-        session, image, status = web_app.clear_marks(session)
-        self.assertIsNone(session['marked'])
+    def test_histogram_uses_micrometres_and_marks_the_selected_specimen(self):
+        self.session['selected'] = 0
+        _, figure = web_app.analysis(self.session, None, 500e3, 'Min Feret diameter (sieve check)')
+        ax = figure.axes[0]
+        self.assertIn('µm', ax.get_xlabel())
+        self.assertIn('Min Feret', ax.get_xlabel())
+        self.assertTrue(any('selected 40' in text.get_text() for text in ax.get_legend().get_texts()))
+        _, figure = web_app.analysis(self.session, None, None, None)
+        self.assertIn('px', figure.axes[0].get_xlabel())
+        self.assertIn('Max Feret', figure.axes[0].get_xlabel())
 
     def test_empty_review(self):
-        summary, _ = web_app.analysis(new_session([]), None, None, None)
+        summary, figure = web_app.analysis(new_session([]), None, None, None)
+        self.assertIsNone(figure)
         self.assertEqual(summary.value['headers'], web_app.SUMMARY_COLUMNS)
 
     def test_compare_images(self):
