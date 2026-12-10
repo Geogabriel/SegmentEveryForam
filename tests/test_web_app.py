@@ -554,10 +554,10 @@ class TestSizeAnalysis(unittest.TestCase):
         self.assertEqual(before.mode, 'RGB')
 
     def test_gpu_time_grows_with_image_size(self):
-        small = np.zeros((3000, 4000, 3), np.uint8)
-        self.assertEqual(web_app.detection_seconds(small), 60)
-        self.assertEqual(web_app.detection_seconds(np.zeros((6000, 8000, 1), np.uint8)), 120)  # capped
-        self.assertEqual(web_app.detection_seconds(np.zeros((5000, 6000, 1), np.uint8)), 90)
+        self.assertEqual(web_app.detection_seconds(np.zeros((1000, 1500, 1), np.uint8)), 20)  # measured ~6 s
+        self.assertEqual(web_app.detection_seconds(np.zeros((3000, 4000, 1), np.uint8)), 39)  # 12 MP
+        self.assertEqual(web_app.detection_seconds(np.zeros((8000, 8000, 1), np.uint8)), 90)  # capped
+        self.assertEqual(web_app.PROMPT_SECONDS, 10)
 
 
 class TestMeasurementFilter(unittest.TestCase):

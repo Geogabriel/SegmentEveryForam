@@ -72,6 +72,11 @@ point, see the
 
 ### Changed
 
+- ZeroGPU reservations set from measured times on the Space: detection
+  reserves 20 s plus 2 s per megapixel above 2.5 MP, at most 90 s (was 60 s,
+  up to 120 s); click and box prompts reserve 10 s (was 20 s). Detection took
+  4–7 s for 0.7–2.8 MP images. Visitors without much quota left can run more
+  images, and shorter reservations get better queue priority.
 - Exports are named after the sample ID: `SEF_<sample>.zip`, or
   `SEF_<sample>_foram_data.csv`, `SEF_<sample>_foram_summary.csv` and
   `SEF_<sample>_processing_log.json` without crops, instead of

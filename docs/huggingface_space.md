@@ -18,7 +18,11 @@ Hugging Face sets `SPACE_ID` in a Space. When it is set, the app:
   `keras.device("cuda")` inside the GPU functions;
 - runs the GPU steps, `detect_specimens` (U-Net and SAM box prompts),
   `sam_outline` (adding a specimen with one click) and `sam_box_outline` (adding
-  one with a box), as `@spaces.GPU` functions with 60 s and 20 s limits;
+  one with a box), as `@spaces.GPU` functions. Detection reserves 20 s plus
+  2 s per megapixel above 2.5 MP (at most 90 s); each prompt reserves 10 s.
+  These come from measured times on the Space: 4–7 s for detection on
+  0.7–2.8 MP images, under 6 s for a prompt. The `[timing]` lines in the
+  Container log and `gpu_timing` in the processing log show the real times;
 - lets Hugging Face choose the address and port.
 
 Elsewhere (Colab, a local computer) nothing changes: without the `spaces`
@@ -72,7 +76,13 @@ To update the Space later, repeat steps 2 and 4.
 - *Segmentation fails with `No CUDA GPUs are available`*: something touched
   the real CUDA driver in the main process at startup; the lines above that
   message in the log name it. Keep model building inside the GPU functions.
-- *Segmentation stops with a time-out*: very large or crowded images may need
-  more than 60 s; raise `duration` on `detect_specimens` in `web_app.py`.
+- *Segmentation stops with a time-out*: compare `gpu_step_s` in the `[timing]`
+  lines with the reservation, and raise `detection_seconds` (or
+  `PROMPT_SECONDS`) in `web_app.py`.
+- *A visitor sees a GPU quota message*: ZeroGPU gives each visitor a daily
+  allowance (2 minutes without a Hugging Face login, 5 with a free account,
+  40 with PRO). A step starts only if the visitor has the reserved time left,
+  but only the time actually used is charged. Visitors signed in to
+  huggingface.co use their own account's allowance.
 - *The build fails while installing SAM 2*: check the log for the error and the
   PyTorch version that was installed; ZeroGPU supports PyTorch 2.8 and later.
