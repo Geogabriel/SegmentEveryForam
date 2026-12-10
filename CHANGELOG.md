@@ -72,6 +72,16 @@ point, see the
 
 ### Changed
 
+- Exports are named after the sample ID: `SEF_<sample>.zip`, or
+  `SEF_<sample>_foram_data.csv`, `SEF_<sample>_foram_summary.csv` and
+  `SEF_<sample>_processing_log.json` without crops, instead of
+  `SegmentEveryForam_results.zip` and `<sample>_...`.
+- The browser prototype has a new look: the Figtree typeface, rounded cards,
+  pill-shaped buttons, teal accents, a header with links to GitHub and the
+  citation, and a **Light / dark** switch remembered in the browser. Start it
+  with `web_app.launch(...)` (used by `python web_app.py`, the Space and the
+  README's Colab cell) to get the theme; `build_app().launch()` still works
+  with Gradio's default theme.
 - The browser prototype accepts uploads up to 100 MB instead of 50 MB. On
   Hugging Face ZeroGPU, detection reserves more GPU time for images over
   20 megapixels, up to 120 s.

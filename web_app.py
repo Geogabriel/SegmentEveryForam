@@ -1229,11 +1229,11 @@ def export(session, sample, species, depth, age, scale_um, pixels_per_meter, cro
         sample_summary.insert(0, "class", ALL_SPECIMENS.lower())
         sample_summary = pd.concat([sample_summary, by_class], ignore_index=True)
     if not crops_and_masks:
-        download = destination / f"{safe_name}_foram_data.csv"
+        download = destination / f"SEF_{safe_name}_foram_data.csv"
         data.to_csv(download, index=False)
-        summary_file = destination / f"{safe_name}_foram_summary.csv"
+        summary_file = destination / f"SEF_{safe_name}_foram_summary.csv"
         sample_summary.to_csv(summary_file, index=False)
-        log_file = sef.save_processing_log(log, destination / f"{safe_name}_processing_log.json")
+        log_file = sef.save_processing_log(log, destination / f"SEF_{safe_name}_processing_log.json")
         download = [str(download), str(summary_file), str(log_file)]
         contents = "measurements, the summary statistics and the processing log"
     else:
@@ -1260,7 +1260,8 @@ def export(session, sample, species, depth, age, scale_um, pixels_per_meter, cro
                     dropped=detection["dropped"], path=result / "segmentation_steps.png")
             sef.save_processing_log(log, result / "processing_log.json")
             pending = make_archive(str(Path(temp) / "pending"), "zip", root_dir=result)
-            download = destination / "SegmentEveryForam_results.zip"
+            # Named after the sample, so several downloads are easy to tell apart.
+            download = destination / f"SEF_{safe_name}.zip"
             Path(pending).replace(download)
             download = [str(download)]
         contents = "measurements, summary statistics, crops, masks, figures and the processing log"
@@ -1272,7 +1273,74 @@ def export(session, sample, species, depth, age, scale_um, pixels_per_meter, cro
 
 # Gradio shows a crosshair over clickable images; an ordinary arrow is easier to
 # place precisely, for example on the ends of a scale bar (its tip is the click point).
-CSS = "#review-image img, #review-image .selectable { cursor: default !important; }"
+CSS = """
+#review-image img, #review-image .selectable { cursor: default !important; }
+.sef-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px;
+              padding: 8px 4px 4px; }
+.sef-header h1 { font-size: 2.1rem; font-weight: 600; letter-spacing: -0.02em; margin: 0; line-height: 1.15; }
+.sef-header p { margin: 6px 0 0; font-size: 1.02rem; color: var(--body-text-color-subdued); }
+.sef-header .links { margin-top: 10px; font-size: 0.95rem; }
+.sef-header a { color: var(--color-accent); text-decoration: none; margin-right: 18px; }
+.sef-header a:hover { color: var(--body-text-color); }
+#theme-toggle { max-width: 150px; min-width: 120px; align-self: center; }
+footer { opacity: 0.6; }
+"""
+
+# Theme: neutral panels with rounded cards and pill buttons, teal accents, and
+# the Figtree typeface (loaded from Google Fonts; system fonts are the fallback).
+THEME_ARGS = dict(
+    primary_hue="teal", secondary_hue="amber", neutral_hue="zinc",
+    font=["Figtree", "ui-sans-serif", "system-ui", "sans-serif"],
+    font_mono=["JetBrains Mono", "ui-monospace", "monospace"],
+)
+THEME_SETTINGS = dict(
+    body_background_fill="#f5f5f3", body_background_fill_dark="#08090b",
+    background_fill_primary="#ffffff", background_fill_primary_dark="#111216",
+    background_fill_secondary="#f5f5f3", background_fill_secondary_dark="#0c0d10",
+    block_background_fill="#ffffff", block_background_fill_dark="#111216",
+    block_border_width="1px", block_border_color="#e4e4e7", block_border_color_dark="#23252b",
+    block_radius="18px", block_shadow="none", block_shadow_dark="none",
+    block_label_text_weight="500", block_title_text_weight="600",
+    body_text_color_subdued="*neutral_500", body_text_color_subdued_dark="*neutral_400",
+    input_radius="12px", input_background_fill_dark="#18191e", input_border_color_dark="#2a2c33",
+    button_large_radius="999px", button_medium_radius="999px", button_small_radius="999px",
+    button_primary_background_fill="*primary_600", button_primary_background_fill_hover="*primary_700",
+    button_primary_background_fill_dark="*primary_500", button_primary_background_fill_hover_dark="*primary_400",
+    button_primary_text_color="#ffffff", button_primary_text_color_dark="#06110f",
+    button_secondary_background_fill="transparent", button_secondary_background_fill_dark="transparent",
+    button_secondary_background_fill_hover="*neutral_100", button_secondary_background_fill_hover_dark="#1c1e24",
+    button_secondary_border_color="*neutral_300", button_secondary_border_color_dark="#3a3d45",
+    button_border_width="1px",
+)
+
+
+def theme():
+    """The app's Gradio theme (built on demand so importing web_app stays light)."""
+    args = dict(THEME_ARGS)
+    args["font"] = [gr.themes.GoogleFont("Figtree", weights=(400, 500, 600))] + args["font"][1:]
+    args["font_mono"] = [gr.themes.GoogleFont("JetBrains Mono")] + args["font_mono"][1:]
+    return gr.themes.Base(radius_size=gr.themes.sizes.radius_lg, **args).set(**THEME_SETTINGS)
+
+
+# Light/dark switch: Gradio marks dark mode with a "dark" class on <body>; the
+# choice is remembered in this browser.
+TOGGLE_JS = """() => {
+  const dark = document.body.classList.toggle('dark');
+  try { localStorage.setItem('sef-theme', dark ? 'dark' : 'light'); } catch (e) {}
+}"""
+RESTORE_THEME_JS = """() => {
+  try {
+    const saved = localStorage.getItem('sef-theme');
+    if (saved === 'dark') document.body.classList.add('dark');
+    if (saved === 'light') document.body.classList.remove('dark');
+  } catch (e) {}
+}"""
+
+
+def launch(**kwargs):
+    """Start the web app with its theme and style, for example from Colab: launch(share=True)."""
+    kwargs.setdefault("max_file_size", "100mb")
+    return build_app().launch(theme=theme(), css=CSS, **kwargs)
 
 
 def build_app():
@@ -1281,7 +1349,18 @@ def build_app():
         # launched (Colab, a notebook, the Space), not only through launch(css=...).
         gr.HTML(f"<style>{CSS}</style>", padding=False)
         session = gr.State(time_to_live=7200, delete_callback=clear_session)
-        gr.Markdown("# SegmentEveryForam\nSegment one microscope image and export calibrated specimen measurements.")
+        with gr.Row(equal_height=False):
+            gr.HTML(
+                '<div class="sef-header"><div><h1>SegmentEveryForam</h1>'
+                '<p>Segment every foraminifer on a microscope image, review the masks, and export calibrated '
+                'measurements.</p><p class="links">'
+                '<a href="https://github.com/Geogabriel/SegmentEveryForam" target="_blank">GitHub</a>'
+                '<a href="https://doi.org/10.5281/zenodo.24554300" target="_blank">Cite SegmentEveryForam</a>'
+                '</p></div></div>',
+                padding=False)
+            theme_toggle = gr.Button("Light / dark", elem_id="theme-toggle", size="sm", scale=0)
+        theme_toggle.click(None, js=TOGGLE_JS)
+        app.load(None, js=RESTORE_THEME_JS)
         with gr.Row():
             with gr.Column(scale=1):
                 upload = gr.File(label="Microscope image", file_types=[".png", ".jpeg", ".jpg", ".tif", ".tiff"])
@@ -1414,6 +1493,6 @@ if __name__ == "__main__":
             checkpoints()
         except Exception as error:  # pragma: no cover - only on Hugging Face
             print(f"Downloading the checkpoints at startup failed ({error}); they will download on first use.")
-        build_app().launch(max_file_size="100mb", css=CSS)  # Hugging Face sets the address and port
+        launch()  # Hugging Face sets the address and port
     else:
-        build_app().launch(server_name="127.0.0.1", share=False, max_file_size="100mb", css=CSS)
+        launch(server_name="127.0.0.1", share=False)
