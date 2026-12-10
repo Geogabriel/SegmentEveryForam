@@ -72,6 +72,8 @@ TABLE_COLUMNS = [
     ("perimeter_mm", "Perimeter", "length"),
     ("major_diameter_mm", "Major axis", "length"),
     ("minor_diameter_mm", "Minor axis", "length"),
+    ("max_feret_diameter_mm", "Max Feret", "length"),
+    ("min_feret_diameter_mm", "Min Feret", "length"),
     ("equivalent_diameter_mm", "Eq. diameter", "length"),
     ("aspect_ratio", "Aspect ratio", "ratio"),
     ("circularity", "Circularity", "ratio"),
@@ -141,7 +143,13 @@ def models():
     return unet_model(), sam_model()
 
 
-@gpu(duration=60)
+def detection_seconds(image):
+    """GPU time to reserve for detection: 60 s, more for very large images (up to 120 s)."""
+    megapixels = image.shape[0] * image.shape[1] / 1e6
+    return int(min(120, max(60, 60 + 3 * (megapixels - 20))))
+
+
+@gpu(duration=detection_seconds)
 def detect_specimens(image):
     """Run the U-Net and SAM box prompts on one image (the GPU step of segmentation).
 
@@ -259,6 +267,23 @@ def pixel_measurements(session):
     return rows
 
 
+def measurement_data(session, ppm=None):
+    """Morphometrics of the current masks, in millimetres (pixels without a calibration)."""
+    import pandas as pd
+    import segmenteveryforam as sef
+
+    summary = pd.DataFrame(pixel_measurements(session)).reindex(
+        columns=["area", "perimeter", "major_axis_length", "minor_axis_length", "max_feret_length",
+                 "min_feret_length", "orientation", "centroid-0", "centroid-1"])
+    # get_foram_morphometrics expects meters and reports millimetres. Without a
+    # calibration, 1000 px per meter makes its millimetre columns pixels.
+    meters_per_px = 1 / (ppm or 1000)
+    summary["area"] *= meters_per_px ** 2
+    for column in ["perimeter", "major_axis_length", "minor_axis_length", "max_feret_length", "min_feret_length"]:
+        summary[column] *= meters_per_px
+    return sef.get_foram_morphometrics(summary)
+
+
 def measurement_table(session, scale_um=None, pixels_per_meter=None):
     """Build the measurement table, in millimetres once the scale is known."""
     import pandas as pd
@@ -270,18 +295,7 @@ def measurement_table(session, scale_um=None, pixels_per_meter=None):
     if not session or not session["polygons"]:
         return gr.Dataframe(value=pd.DataFrame(columns=headings), label="Measurements")
 
-    import segmenteveryforam as sef
-
-    summary = pd.DataFrame(pixel_measurements(session)).reindex(
-        columns=["area", "perimeter", "major_axis_length", "minor_axis_length",
-                 "orientation", "centroid-0", "centroid-1"])
-    # get_foram_morphometrics expects meters and reports millimetres. Without a
-    # calibration, 1000 px per meter makes its millimetre columns pixels.
-    meters_per_px = 1 / (ppm or 1000)
-    summary["area"] *= meters_per_px ** 2
-    for column in ["perimeter", "major_axis_length", "minor_axis_length"]:
-        summary[column] *= meters_per_px
-    data = sef.get_foram_morphometrics(summary)
+    data = measurement_data(session, ppm)
     table = pd.DataFrame({"#": range(1, len(data) + 1)})
     formats = {}
     for (column, _, kind), heading in zip(TABLE_COLUMNS, headings[1:]):
@@ -477,6 +491,67 @@ def check_scale_length(session, scale_um):
             "the bar instead (for example 500). If the bar really is labelled "
             f"{scale_um:g} µm, ignore this message.", duration=15)
 
+
+# Size measurements offered for the histogram; maximum Feret diameter is the
+# closest match to a hand-measured maximum diameter.
+HISTOGRAM_CHOICES = {
+    "Max Feret diameter": "max_feret_diameter_mm",
+    "Major axis (ellipse)": "major_diameter_mm",
+    "Min Feret diameter (sieve check)": "min_feret_diameter_mm",
+    "Equivalent diameter": "equivalent_diameter_mm",
+}
+SUMMARY_COLUMNS = ["Measurement", "Mean", "SD", "Median", "95th pct."]
+
+
+def summary_table(data, ppm):
+    """Mean, SD, median and 95th percentile of each column of the measurement table."""
+    import pandas as pd
+
+    length, area = ("mm", "mm²") if ppm else ("px", "px²")
+    rows = []
+    for column, name, kind in TABLE_COLUMNS:
+        values = pd.to_numeric(data[column], errors="coerce").dropna()
+        unit = {"area": f" ({area})", "length": f" ({length})", "ratio": ""}[kind]
+        decimals = 3 if kind == "ratio" else (5 if kind == "area" else 4) if ppm else 1
+        stats = [values.mean(), values.std(), values.median(), values.quantile(0.95)] if len(values) else [None] * 4
+        rows.append([name + unit] + [None if value is None or pd.isna(value) else round(float(value), decimals)
+                                     for value in stats])
+    return pd.DataFrame(rows, columns=SUMMARY_COLUMNS)
+
+
+def size_histogram(data, ppm, choice, highlight_row=None, path=None):
+    """Histogram of one size measurement: µm once calibrated, pixels before."""
+    import segmenteveryforam as sef
+
+    column = HISTOGRAM_CHOICES.get(choice, "max_feret_diameter_mm")
+    factor, unit = (1000, "µm") if ppm else (1, "px")
+    values = data[column].to_numpy(dtype=float) * factor
+    highlight = values[highlight_row] if highlight_row is not None and 0 <= highlight_row < len(values) else None
+    name = next(name for name, value in HISTOGRAM_CHOICES.items() if value == column)
+    return sef.plot_size_distribution(values, f"{name} ({unit})", highlight=highlight, path=path)
+
+
+def analysis(session, scale_um=None, pixels_per_meter=None, choice=None):
+    """Summary statistics and the size histogram of the current masks."""
+    import pandas as pd
+
+    if not session or not session["polygons"]:
+        return gr.Dataframe(value=pd.DataFrame(columns=SUMMARY_COLUMNS), label="Summary"), None
+    ppm = current_calibration(session, scale_um, pixels_per_meter)
+    data = measurement_data(session, ppm)
+    count = len(data)
+    label = f"Summary of {count} specimen{'s' if count != 1 else ''}"
+    if not ppm:
+        label += " (pixels until the scale is set)"
+    figure = size_histogram(data, ppm, choice, session.get("selected"))
+    return gr.Dataframe(value=summary_table(data, ppm), label=label), figure
+
+
+def compare_images(session):
+    """The original photo and the review image, for the before/after slider."""
+    if not session:
+        return None
+    return Image.fromarray(session["image"]).convert("RGB"), review_image(session).convert("RGB")
 
 def refresh_table(session, scale_um, pixels_per_meter):
     check_scale_length(session, scale_um)
@@ -865,18 +940,23 @@ def export(session, sample, species, depth, age, scale_um, pixels_per_meter, cro
         sample={key: value for key, value in metadata.items() if key != "image_path"},
         export={"crops_and_masks": bool(crops_and_masks), "specimens": len(data)},
     )
+    sample_summary = sef.summarize_foram_morphometrics(data)
     if not crops_and_masks:
         download = destination / f"{safe_name}_foram_data.csv"
         data.to_csv(download, index=False)
+        summary_file = destination / f"{safe_name}_foram_summary.csv"
+        sample_summary.to_csv(summary_file, index=False)
         log_file = sef.save_processing_log(log, destination / f"{safe_name}_processing_log.json")
-        download = [str(download), str(log_file)]
-        contents = "measurements and the processing log"
+        download = [str(download), str(summary_file), str(log_file)]
+        contents = "measurements, the summary statistics and the processing log"
     else:
         with TemporaryDirectory(dir=directory) as temp:
             result = Path(temp) / "results"
             result.mkdir()
             csv = result / "foram_data.csv"
             data.to_csv(csv, index=False)
+            sample_summary.to_csv(result / "foram_summary.csv", index=False)
+            size_histogram(data, pixels_per_meter, "Max Feret diameter", path=result / "size_distribution.png")
             output = export_specimens(image, grains, data, metadata, csv, output_dir=result / "specimens")
             manifest_file = output / "manifest.csv"
             manifest = pd.read_csv(manifest_file)
@@ -896,7 +976,7 @@ def export(session, sample, species, depth, age, scale_um, pixels_per_meter, cro
             download = destination / "SegmentEveryForam_results.zip"
             Path(pending).replace(download)
             download = [str(download)]
-        contents = "measurements, crops, masks, figures and the processing log"
+        contents = "measurements, summary statistics, crops, masks, figures and the processing log"
     return session, download, (
         f"Exported {contents} for {len(data)} specimens. {scale_note}"
         f"Calibration: {pixels_per_meter * 1e-6:.4g} px per µm."
@@ -933,10 +1013,21 @@ def build_app():
                     min_size = gr.Number(label="Minimum size (µm, equivalent diameter)", value=None, scale=2)
                     remove_small_button = gr.Button("Remove smaller specimens", scale=1)
             with gr.Column(scale=3):
-                preview = gr.Image(label="Specimen masks", interactive=False, height=625, format="png",
-                                   elem_id="review-image")
+                with gr.Tabs():
+                    with gr.Tab("Review masks"):
+                        preview = gr.Image(label="Specimen masks", interactive=False, height=625, format="png",
+                                           elem_id="review-image")
+                    with gr.Tab("Compare with original") as compare_tab:
+                        slider = gr.ImageSlider(label="Drag the handle: original photo on the left, masks "
+                                                      "on the right", type="pil", format="jpeg", max_height=625,
+                                                interactive=False)
                 status = gr.Textbox(label="Status", interactive=False)
                 table = gr.Dataframe(label="Measurements", interactive=False, max_height=400)
+                summary = gr.Dataframe(label="Summary", interactive=False)
+                with gr.Row():
+                    histogram_choice = gr.Dropdown(list(HISTOGRAM_CHOICES), value="Max Feret diameter",
+                                                   label="Size distribution", scale=1)
+                    histogram = gr.Plot(show_label=False, scale=2)
                 with gr.Group(visible=False) as fix_box:
                     gr.Markdown("**Mask editor.** Paint green to add to the mask, red to cut it away. "
                                 "The eraser removes paint. A cut that splits the mask makes each "
@@ -980,6 +1071,11 @@ def build_app():
             number.input(refresh_table, [session, scale, known], [table], concurrency_id="workflow")
         remove_small_button.click(remove_small, [session, min_size, scale, known],
                                   [session, preview, download, status, table], concurrency_id="workflow")
+        table.change(analysis, [session, scale, known, histogram_choice], [summary, histogram],
+                     concurrency_id="workflow", show_progress="hidden")
+        histogram_choice.change(analysis, [session, scale, known, histogram_choice], [summary, histogram],
+                                concurrency_id="workflow", show_progress="hidden")
+        compare_tab.select(compare_images, [session], [slider], concurrency_id="workflow")
         save.click(export, [session, sample, species, depth, age, scale, known, crops], [session, download, status], concurrency_id="workflow")
         # Gradio's number boxes show an empty initial value as 0, which users
         # could export as a real depth or age. Clearing them on load shows
@@ -998,6 +1094,6 @@ if __name__ == "__main__":
             checkpoints()
         except Exception as error:  # pragma: no cover - only on Hugging Face
             print(f"Downloading the checkpoints at startup failed ({error}); they will download on first use.")
-        build_app().launch(max_file_size="50mb", css=CSS)  # Hugging Face sets the address and port
+        build_app().launch(max_file_size="100mb", css=CSS)  # Hugging Face sets the address and port
     else:
-        build_app().launch(server_name="127.0.0.1", share=False, max_file_size="50mb", css=CSS)
+        build_app().launch(server_name="127.0.0.1", share=False, max_file_size="100mb", css=CSS)

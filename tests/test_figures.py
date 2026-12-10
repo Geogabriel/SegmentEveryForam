@@ -57,3 +57,26 @@ class TestFigures(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_feret_diameters_of_simple_shapes():
+    import shapely
+    from segmenteveryforam.interactions import measure_feret
+    rectangle = measure_feret(shapely.box(0, 0, 100, 20))
+    assert abs(rectangle['max_feret_length'] - (100 ** 2 + 20 ** 2) ** 0.5) < 1e-9
+    assert abs(rectangle['min_feret_length'] - 20) < 1e-9
+    triangle = measure_feret(shapely.Polygon([(0, 0), (100, 0), (50, 86.6025)]))
+    assert abs(triangle['max_feret_length'] - 100) < 1e-3
+    assert abs(triangle['min_feret_length'] - 86.6025) < 1e-3  # the height, not a side
+    circle = measure_feret(shapely.Point(0, 0).buffer(50, 256))
+    assert abs(circle['max_feret_length'] - 100) < 0.01 and abs(circle['min_feret_length'] - 100) < 0.01
+
+
+def test_size_distribution_figure(tmp_path):
+    from segmenteveryforam import plot_size_distribution
+    figure = plot_size_distribution([150, 180, 210, 260, 300], 'Max Feret diameter (µm)', highlight=210,
+                                    path=tmp_path / 'sizes.png')
+    assert (tmp_path / 'sizes.png').exists()
+    assert figure.axes[0].get_title() == '5 specimens'
+    empty = plot_size_distribution([], 'x')
+    assert empty.axes[0].texts[0].get_text() == 'No specimens'

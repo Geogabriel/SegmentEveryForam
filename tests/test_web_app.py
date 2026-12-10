@@ -238,7 +238,8 @@ class TestSizeFilterAndLog(unittest.TestCase):
     def test_csv_export_includes_log(self):
         web_app.remove_small(self.session, 100, 500, None)
         _, files, status = web_app.export(self.session, 'S1', '', None, None, 500, None, False)
-        self.assertEqual(len(files), 2)
+        self.assertEqual(len(files), 3)
+        self.assertTrue(any(f.endswith('_foram_summary.csv') for f in files))
         self.assertIn('processing log', status)
         log = self.read_log(files)
         self.assertEqual(log['calibration']['method'], 'scale bar')
@@ -269,7 +270,17 @@ class TestSizeFilterAndLog(unittest.TestCase):
                                      'polygons': [self.big], 'dropped': 0}
         _, files, status = web_app.export(self.session, 'S1', '', None, None, 500, None, True)
         with zipfile.ZipFile(files[0]) as archive:
-            self.assertIn('segmentation_steps.png', archive.namelist())
+            names = archive.namelist()
+            self.assertIn('segmentation_steps.png', names)
+            self.assertIn('size_distribution.png', names)
+            self.assertIn('foram_summary.csv', names)
+            import io
+            import pandas as pd
+            summary = pd.read_csv(io.BytesIO(archive.read('foram_summary.csv')))
+            self.assertIn('p95_max_feret_diameter_mm', summary.columns)
+            data = pd.read_csv(io.BytesIO(archive.read('foram_data.csv')))
+            self.assertIn('max_feret_diameter_mm', data.columns)
+            self.assertIn('min_feret_diameter_mm', data.columns)
         self.assertIn('figures', status)
 
 
@@ -493,3 +504,57 @@ class TestMaskEditor(unittest.TestCase):
         self.assertFalse(box['visible'])
         session, box = web_app.close_fix(self.session)
         self.assertFalse(box['visible'])
+
+
+class TestSizeAnalysis(unittest.TestCase):
+
+    def setUp(self):
+        # A 100 x 20 px rectangle and a 40 px square; 500 px per mm once calibrated.
+        self.session = new_session([shapely.box(10, 10, 110, 30), shapely.box(120, 120, 160, 160)])
+
+    def test_feret_columns_in_the_table(self):
+        table = web_app.measurement_table(self.session).value['data']
+        headings = web_app.measurement_table(self.session).value['headers']
+        row = dict(zip(headings, table[0]))
+        self.assertAlmostEqual(row['Max Feret (px)'], 102.0, places=1)
+        self.assertAlmostEqual(row['Min Feret (px)'], 20.0, places=1)
+        self.assertGreater(row['Major axis (px)'], row['Max Feret (px)'])  # the ellipse overstates a rectangle
+
+    def test_summary_has_mean_sd_median_and_95th_percentile(self):
+        summary, figure = web_app.analysis(self.session, None, 500e3, 'Max Feret diameter')
+        frame = summary.value
+        self.assertEqual(frame['headers'], web_app.SUMMARY_COLUMNS)
+        rows = {row[0]: row[1:] for row in frame['data']}
+        mean, sd, median, p95 = rows['Max Feret (mm)']
+        values = [102 / 500, 56.5685 / 500]
+        self.assertAlmostEqual(mean, sum(values) / 2, places=3)
+        self.assertAlmostEqual(p95, values[1] + 0.95 * (values[0] - values[1]), places=3)
+        self.assertIn('Summary of 2 specimens', summary.label)
+        self.assertIsNotNone(figure)
+
+    def test_histogram_uses_micrometres_and_marks_the_selected_specimen(self):
+        self.session['selected'] = 0
+        _, figure = web_app.analysis(self.session, None, 500e3, 'Min Feret diameter (sieve check)')
+        ax = figure.axes[0]
+        self.assertIn('µm', ax.get_xlabel())
+        self.assertIn('Min Feret', ax.get_xlabel())
+        self.assertTrue(any('selected 40' in text.get_text() for text in ax.get_legend().get_texts()))
+        _, figure = web_app.analysis(self.session, None, None, None)
+        self.assertIn('px', figure.axes[0].get_xlabel())
+        self.assertIn('Max Feret', figure.axes[0].get_xlabel())
+
+    def test_empty_review(self):
+        summary, figure = web_app.analysis(new_session([]), None, None, None)
+        self.assertIsNone(figure)
+        self.assertEqual(summary.value['headers'], web_app.SUMMARY_COLUMNS)
+
+    def test_compare_images(self):
+        before, after = web_app.compare_images(self.session)
+        self.assertEqual(before.size, after.size)
+        self.assertEqual(before.mode, 'RGB')
+
+    def test_gpu_time_grows_with_image_size(self):
+        small = np.zeros((3000, 4000, 3), np.uint8)
+        self.assertEqual(web_app.detection_seconds(small), 60)
+        self.assertEqual(web_app.detection_seconds(np.zeros((6000, 8000, 1), np.uint8)), 120)  # capped
+        self.assertEqual(web_app.detection_seconds(np.zeros((5000, 6000, 1), np.uint8)), 90)

@@ -27,6 +27,37 @@ point, see the
 - The processing log's `review` section has `mask_edits`, counting merged,
   fixed and split-off masks.
 
+## [Unreleased]
+
+### Added
+
+- Maximum and minimum Feret (caliper) diameters for every specimen
+  (`max_feret_length` and `min_feret_length` in grain measurements,
+  `max_feret_diameter_mm` and `min_feret_diameter_mm` in
+  `get_foram_morphometrics`, and summarized by
+  `summarize_foram_morphometrics`). Unlike the ellipse-fitted major and
+  minor axes, they are measured on the outline: the maximum matches a
+  hand-measured maximum diameter, the minimum is the closest 2D match to a
+  sieve mesh size. `measure_feret` computes them for any polygon.
+- `plot_size_distribution` draws a histogram of one size measurement with the
+  median, the 95th percentile and an optional highlighted value.
+- The browser prototype shows a **Summary** of the current review (mean,
+  standard deviation, median and 95th percentile of each measurement) and a
+  **Size distribution** histogram under the measurements table, both updated
+  after every edit. The histogram defaults to maximum Feret diameter in
+  micrometres and can switch to the major axis, minimum Feret diameter or
+  equivalent diameter; the highlighted specimen is marked on it.
+- A **Compare with original** tab above the review image, with a before/after
+  slider between the bare photo and the masks.
+- Exports include the summary statistics (`foram_summary.csv`) and, in the
+  ZIP, `size_distribution.png`.
+
+### Changed
+
+- The browser prototype accepts uploads up to 100 MB instead of 50 MB. On
+  Hugging Face ZeroGPU, detection reserves more GPU time for images over
+  20 megapixels, up to 120 s.
+
 ## [0.3.1] - 2026-12-08
 
 ### Added

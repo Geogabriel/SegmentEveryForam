@@ -96,6 +96,17 @@ def get_foram_morphometrics(summary, metadata=None):
         summary["minor_axis_length"] * 1000
     )
 
+    # Caliper (Feret) diameters, measured on the outline rather than
+    # on the best-fit ellipse. Older summaries may not have them.
+    if "max_feret_length" in summary.columns:
+        foram_data["max_feret_diameter_mm"] = (
+            summary["max_feret_length"] * 1000
+        )
+    if "min_feret_length" in summary.columns:
+        foram_data["min_feret_diameter_mm"] = (
+            summary["min_feret_length"] * 1000
+        )
+
     foram_data["orientation_rad"] = (
         summary["orientation"]
     )
@@ -199,6 +210,12 @@ def summarize_foram_morphometrics(
         for metric in metrics
         if metric not in foram_data.columns
     ]
+
+    # Caliper (Feret) diameters are summarized when present; data made
+    # before they were measured does not have them.
+    for metric in ("max_feret_diameter_mm", "min_feret_diameter_mm"):
+        if metric in foram_data.columns:
+            metrics.append(metric)
 
     if missing_metrics:
         raise ValueError(

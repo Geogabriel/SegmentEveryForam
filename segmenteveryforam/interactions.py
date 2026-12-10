@@ -81,6 +81,8 @@ class Grain(object):
             'minor_axis_length': 1,
             'orientation': 0,
             'perimeter': 1,
+            'max_feret_length': 1,
+            'min_feret_length': 1,
             'max_intensity': 0,
             'mean_intensity': 0,
             'min_intensity': 0
@@ -131,8 +133,10 @@ class Grain(object):
         image = self.image
         poly = self.polygon
         props = self.region_props.keys()
+        feret_props = [k for k in props if k in FERET_PROPS]
         # Old method
         if raster:
+            props = [k for k in props if k not in FERET_PROPS]
             # Get rasterized shape
             rasterized = rasterio.features.rasterize(
                 [poly], out_shape=image.shape[:2])
@@ -146,6 +150,10 @@ class Grain(object):
                 # TODO: Diagnose why this happens sometimes
                 logger.error(f'MEASURE ERROR {pd.DataFrame(data)}')
                 data = pd.Series()
+            # Caliper (Feret) diameters always come from the outline
+            for k, v in measure_feret(poly).items():
+                if k in feret_props:
+                    data[k] = v
         # New method, formatted to match output of old method
         else:
             data = {}
@@ -159,6 +167,10 @@ class Grain(object):
                 data['perimeter'] = poly.length
             # Orientation and major/minor axes of best-fit ellipse
             for k, v in measure_ellipse(poly_metrics).items():
+                if k in props:
+                    data[k] = v
+            # Caliper (Feret) diameters measured on the outline
+            for k, v in measure_feret(poly).items():
                 if k in props:
                     data[k] = v
             # Color information (mean, max, min of each channel)
@@ -2084,6 +2096,48 @@ def measure_polygon(polygon: shapely.Polygon) -> dict:
         'Iyy': abs(Iyy_centroid),
         'Ixy': Ixy_centroid
     }
+
+
+FERET_PROPS = ('max_feret_length', 'min_feret_length')
+
+
+def measure_feret(polygon: shapely.Polygon) -> dict:
+    '''
+    Calculate the maximum and minimum Feret (caliper) diameters of a polygon.
+
+    Unlike the axes of the best-fit ellipse, these are measured directly on
+    the outline, like closing a pair of calipers on the specimen from every
+    direction: the widest opening is the maximum Feret diameter and the
+    narrowest is the minimum Feret diameter.
+
+    Parameters
+    ----------
+    polygon : shapely.Polygon
+        The input polygon.
+
+    Returns
+    -------
+    dict
+        A dictionary containing:
+        - 'max_feret_length': Longest distance between two points on the outline.
+        - 'min_feret_length': Smallest distance between two parallel lines
+          touching the outline (minimum caliper width).
+    '''
+    hull = polygon.convex_hull
+    if hull.geom_type != 'Polygon' or hull.is_empty:
+        return {'max_feret_length': 0.0, 'min_feret_length': 0.0}
+    points = np.asarray(hull.exterior.coords)[:-1]
+    differences = points[:, None, :] - points[None, :, :]
+    max_feret = float(np.sqrt((differences ** 2).sum(axis=-1)).max())
+    # Rotating calipers: the minimum width is reached with one caliper jaw
+    # flat against an edge of the convex hull.
+    edges = np.roll(points, -1, axis=0) - points
+    lengths = np.hypot(edges[:, 0], edges[:, 1])
+    keep = lengths > 0
+    normals = np.stack([-edges[keep, 1], edges[keep, 0]], axis=1) / lengths[keep, None]
+    heights = (points @ normals.T) - (points[keep] * normals).sum(axis=1)
+    min_feret = float(np.abs(heights).max(axis=0).min())
+    return {'max_feret_length': max_feret, 'min_feret_length': min_feret}
 
 
 def measure_ellipse(moments: dict) -> dict:

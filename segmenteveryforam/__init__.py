@@ -75,7 +75,7 @@ from .plotting import (
 
 __version__ = "0.3.1"
 
-from .figures import plot_labelled_specimens, plot_segmentation_steps  # noqa: E402
+from .figures import plot_labelled_specimens, plot_segmentation_steps, plot_size_distribution  # noqa: E402
 from .provenance import (  # noqa: E402  (needs __version__)
     describe_file,
     make_processing_log,
