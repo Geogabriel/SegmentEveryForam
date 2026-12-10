@@ -26,11 +26,6 @@ point, see the
   work with **Undo last edit**.
 - The processing log's `review` section has `mask_edits`, counting merged,
   fixed and split-off masks.
-
-## [Unreleased]
-
-### Added
-
 - Maximum and minimum Feret (caliper) diameters for every specimen
   (`max_feret_length` and `min_feret_length` in grain measurements,
   `max_feret_diameter_mm` and `min_feret_diameter_mm` in
@@ -46,11 +41,18 @@ point, see the
   **Size distribution** histogram under the measurements table, both updated
   after every edit. The histogram defaults to maximum Feret diameter in
   micrometres and can switch to the major axis, minimum Feret diameter or
-  equivalent diameter; the highlighted specimen is marked on it.
+  equivalent diameter; the median, the 95th percentile and the highlighted
+  specimen are marked on it.
 - A **Compare with original** tab above the review image, with a before/after
   slider between the bare photo and the masks.
 - Exports include the summary statistics (`foram_summary.csv`) and, in the
   ZIP, `size_distribution.png`.
+- **Filter by measurement**: choose any column of the measurement table, set
+  a range (filled with the current smallest and largest values), and the
+  specimens outside it are outlined in red with their numbers listed before
+  anything is removed. **Remove specimens outside the range** deletes them;
+  it can be undone and is recorded in the processing log's
+  `review.size_filters` with the measurement, limits, unit and count.
 
 ### Changed
 
