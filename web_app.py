@@ -149,10 +149,19 @@ def models():
     return unet_model(), sam_model()
 
 
+# GPU time reserved per step on ZeroGPU, set from measurements on the Space
+# (RTX PRO 6000 half GPU, Dec 2026): detection took 4.3-7.2 s for 0.7-2.8 MP
+# images, about 3 s of it loading the models; a click or box prompt took
+# 0.3-5.4 s as the user waited. ZeroGPU charges the time actually used, but a
+# step only starts when the visitor has the reserved time left, and shorter
+# reservations get better queue priority.
+PROMPT_SECONDS = 10
+
+
 def detection_seconds(image):
-    """GPU time to reserve for detection: 60 s, more for very large images (up to 120 s)."""
+    """GPU time to reserve for detection: 20 s, plus 2 s per megapixel above 2.5 MP, up to 90 s."""
     megapixels = image.shape[0] * image.shape[1] / 1e6
-    return int(min(120, max(60, 60 + 3 * (megapixels - 20))))
+    return int(min(90, max(20, 15 + 2 * megapixels)))
 
 
 @gpu(duration=detection_seconds)
@@ -207,7 +216,7 @@ def prompt_timing(session):
                         for kind in sorted({k for k, _ in session["prompt_seconds"]})}}
 
 
-@gpu(duration=20)
+@gpu(duration=PROMPT_SECONDS)
 def sam_box_outline(image, box):
     """Ask SAM for the outline of the specimen inside a box (x0, y0, x1, y1)."""
     from sam2.sam2_image_predictor import SAM2ImagePredictor
@@ -221,7 +230,7 @@ def sam_box_outline(image, box):
     return np.asarray(sx, dtype=float), np.asarray(sy, dtype=float)
 
 
-@gpu(duration=20)
+@gpu(duration=PROMPT_SECONDS)
 def sam_outline(image, x, y):
     """Ask SAM for the outline of the specimen under one clicked point."""
     import segmenteveryforam as sef
