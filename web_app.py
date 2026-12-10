@@ -1277,6 +1277,9 @@ CSS = "#review-image img, #review-image .selectable { cursor: default !important
 
 def build_app():
     with gr.Blocks(title="SegmentEveryForam", delete_cache=(3600, 7200)) as app:
+        # The style also travels with the app, so the arrow pointer shows however it is
+        # launched (Colab, a notebook, the Space), not only through launch(css=...).
+        gr.HTML(f"<style>{CSS}</style>", padding=False)
         session = gr.State(time_to_live=7200, delete_callback=clear_session)
         gr.Markdown("# SegmentEveryForam\nSegment one microscope image and export calibrated specimen measurements.")
         with gr.Row():
