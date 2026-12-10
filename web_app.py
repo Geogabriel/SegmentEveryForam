@@ -350,6 +350,10 @@ def measurement_table(session, scale_um=None, pixels_per_meter=None):
     import pandas as pd
 
     ppm = current_calibration(session, scale_um, pixels_per_meter)
+    if session:
+        # The summary and histogram reuse this, so they always describe the table
+        # on screen, whatever order the browser's updates arrive in.
+        session["table_ppm"] = ppm
     length, area = ("mm", "mm²") if ppm else ("px", "px²")
     units = {"area": f" ({area})", "length": f" ({length})", "ratio": ""}
     headings = ["#"] + [name + units[kind] for _, name, kind in TABLE_COLUMNS]
@@ -618,7 +622,8 @@ def analysis(session, scale_um=None, pixels_per_meter=None, choice=None, group=N
     if not session or not session["polygons"]:
         return (gr.Dataframe(value=pd.DataFrame(columns=SUMMARY_COLUMNS), label="Summary"), None,
                 gr.update(choices=[ALL_SPECIMENS], value=ALL_SPECIMENS), "")
-    ppm = current_calibration(session, scale_um, pixels_per_meter)
+    # Same calibration as the table on screen (see measurement_table).
+    ppm = session["table_ppm"] if "table_ppm" in session else current_calibration(session, scale_um, pixels_per_meter)
     data = measurement_data(session, ppm)
     tags = current_tags(session)
     present = [name for name in class_list(session) if name in tags]
@@ -1465,7 +1470,9 @@ def build_app():
             # always_last: while one update runs, later keystrokes are not dropped; the
             # final value is always applied (typing "500" used to stop at "50").
             number.input(refresh_table, [session, scale, known], [table], concurrency_id="workflow",
-                         trigger_mode="always_last")
+                         trigger_mode="always_last").then(
+                analysis, [session, scale, known, histogram_choice, summary_group],
+                [summary, histogram, summary_group, legend], concurrency_id="workflow", show_progress="hidden")
         remove_small_button.click(remove_small, [session, min_size, scale, known],
                                   [session, preview, download, status, table], concurrency_id="workflow")
         analysis_inputs = [session, scale, known, histogram_choice, summary_group]

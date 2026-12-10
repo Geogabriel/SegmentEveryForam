@@ -744,3 +744,12 @@ def test_theme_builds_and_launch_helper_exists():
     assert 'Figtree' in str(theme.font)
     assert callable(web_app.launch)
     assert "classList.toggle('dark')" in web_app.TOGGLE_JS
+
+
+def test_summary_uses_the_calibration_of_the_table_on_screen():
+    # A late summary update carrying an old scale value must not disagree with the table.
+    session = new_session([shapely.box(10, 10, 110, 30)])
+    web_app.measurement_table(session, None, 500e3)
+    summary, _, _, _ = web_app.analysis(session, None, 5e6, None)  # stale, 10x off
+    rows = {row[0]: row[1:] for row in summary.value['data']}
+    assert abs(rows['Max Feret (mm)'][0] - 102 / 500) < 1e-3
