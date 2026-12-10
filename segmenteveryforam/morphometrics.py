@@ -257,7 +257,9 @@ def summarize_foram_morphometrics(
 
         if group_by is not None:
 
-            if len(group_by) == 1:
+            # pandas gives a tuple key when grouping by a list, even of
+            # one column; older versions gave the bare value.
+            if not isinstance(group_key, tuple):
                 group_key = (group_key,)
 
             for column, value in zip(

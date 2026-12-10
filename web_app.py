@@ -61,6 +61,12 @@ REMOVE = "Remove a mask"
 MERGE = "Merge two masks"
 FIX = "Fix a mask (brush and eraser)"
 CALIBRATE = "Mark scale-bar endpoints"
+TAG = "Tag specimens with a class"
+# Classes offered for tagging; users can add their own, such as species names.
+DEFAULT_CLASSES = ["planktic", "benthic", "fragment", "other"]
+CLASS_COLORS = [(0, 190, 170), (240, 130, 40), (90, 140, 255), (220, 90, 200), (150, 200, 60),
+                (230, 70, 70), (150, 110, 230), (170, 120, 70), (60, 200, 230), (240, 200, 60)]
+UNTAGGED_COLOR = (160, 160, 160)
 # Example images, with their scale bars and (optionally) stored masks, so
 # visitors can try the app without their own image.
 EXAMPLES_DIR = Path(__file__).resolve().parent / "examples"
@@ -207,8 +213,13 @@ def review_image(session):
     overlay = Image.new("RGBA", canvas.size)
     draw = ImageDraw.Draw(overlay)
     selected = session.get("selected")
+    tags = current_tags(session)
+    by_class = any(tags)
     for index, polygon in enumerate(session["polygons"]):
-        color = COLORS[index % len(COLORS)]
+        if by_class:  # once anything is tagged, colour masks by class
+            color = class_color(session, tags[index]) if tags[index] else UNTAGGED_COLOR
+        else:
+            color = COLORS[index % len(COLORS)]
         if index == selected:
             outline, fill, width = (*HIGHLIGHT, 255), (*HIGHLIGHT, 90), 5 * unit
         else:
@@ -303,6 +314,9 @@ def measurement_table(session, scale_um=None, pixels_per_meter=None):
 
     data = measurement_data(session, ppm)
     table = pd.DataFrame({"#": range(1, len(data) + 1)})
+    tags = current_tags(session)
+    if any(tags):
+        table["Class"] = [name or "" for name in tags]
     formats = {}
     for (column, _, kind), heading in zip(TABLE_COLUMNS, headings[1:]):
         if kind == "ratio":
@@ -383,6 +397,8 @@ def segment(path, previous, polygons=None, points=(), scale_um=None):
     session = {"image": image, "name": path.name, "polygons": list(polygons),
                "points": [tuple(point) for point in points], "history": [], "selected": None,
                "directory": None, "initial": list(polygons), "size_filters": [], "detection": detection,
+               # Keep the classes from the previous image, so a sample series uses one list.
+               "classes": list(class_list(previous)) if previous else list(DEFAULT_CLASSES),
                "provenance": {"image": {"file": path.name, "width": image.shape[1], "height": image.shape[0],
                                         "sha256": image_sha256},
                               "segmentation": segmentation}}
@@ -419,7 +435,7 @@ def remember(session):
     """Save the masks and scale-bar points before an edit so it can be undone."""
     history = session.setdefault("history", [])
     history.append((list(session["polygons"]), list(session["points"]), list(session.get("size_filters", [])),
-                    dict(session.get("mask_edits", {}))))
+                    dict(session.get("mask_edits", {})), dict(session.get("tags", {}))))
     del history[:-UNDO_LIMIT]
     # Mask numbers can change, so drop the highlight and any half-finished edit.
     session["selected"] = None
@@ -434,6 +450,7 @@ def undo(session, scale_um=None, pixels_per_meter=None):
     snapshot = session["history"].pop()
     session["polygons"], session["points"], session["size_filters"] = snapshot[:3]
     session["mask_edits"] = dict(snapshot[3]) if len(snapshot) > 3 else {}
+    session["tags"] = dict(snapshot[4]) if len(snapshot) > 4 else {}
     session["marked"] = None
     session["selected"] = None
     session["merge_first"] = None
@@ -542,20 +559,59 @@ def size_histogram(data, ppm, choice, highlight_row=None, path=None):
     return sef.plot_size_distribution(values, f"{name} ({unit})", highlight=highlight, path=path)
 
 
-def analysis(session, scale_um=None, pixels_per_meter=None, choice=None):
-    """Summary statistics and the size histogram of the current masks."""
+ALL_SPECIMENS = "All specimens"
+
+
+def analysis(session, scale_um=None, pixels_per_meter=None, choice=None, group=None):
+    """Summary statistics and the size histogram of the current masks, for all or one class."""
     import pandas as pd
 
     if not session or not session["polygons"]:
-        return gr.Dataframe(value=pd.DataFrame(columns=SUMMARY_COLUMNS), label="Summary"), None
+        return (gr.Dataframe(value=pd.DataFrame(columns=SUMMARY_COLUMNS), label="Summary"), None,
+                gr.update(choices=[ALL_SPECIMENS], value=ALL_SPECIMENS), "")
     ppm = current_calibration(session, scale_um, pixels_per_meter)
     data = measurement_data(session, ppm)
-    count = len(data)
+    tags = current_tags(session)
+    present = [name for name in class_list(session) if name in tags]
+    groups = [ALL_SPECIMENS] + present + (["Untagged"] if present and None in tags else [])
+    group = group if group in groups else ALL_SPECIMENS
+    rows = list(range(len(data)))
+    if group != ALL_SPECIMENS:
+        wanted = None if group == "Untagged" else group
+        rows = [index for index, name in enumerate(tags) if name == wanted]
+    subset = data.iloc[rows].reset_index(drop=True)
+    count = len(subset)
     label = f"Summary of {count} specimen{'s' if count != 1 else ''}"
+    if group != ALL_SPECIMENS:
+        label += f" ({group})"
     if not ppm:
         label += " (pixels until the scale is set)"
-    figure = size_histogram(data, ppm, choice, session.get("selected"))
-    return gr.Dataframe(value=summary_table(data, ppm), label=label), figure
+    selected = session.get("selected")
+    highlight_row = rows.index(selected) if selected in rows else None
+    figure = size_histogram(subset, ppm, choice, highlight_row)
+    return (gr.Dataframe(value=summary_table(subset, ppm), label=label), figure,
+            gr.update(choices=groups, value=group), class_legend(session))
+
+
+def class_legend(session):
+    """Coloured key of the classes in use, with counts; empty until something is tagged."""
+    import html
+
+    tags = current_tags(session)
+    if not any(tags):
+        return ""
+    items = []
+    for name in class_list(session):
+        count = tags.count(name)
+        if count:
+            items.append((class_color(session, name), f"{name} ({count})"))
+    if None in tags:
+        items.append((UNTAGGED_COLOR, f"untagged ({tags.count(None)})"))
+    swatches = "".join(
+        f'<span style="display:inline-flex;align-items:center;margin-right:14px">'
+        f'<span style="width:12px;height:12px;border-radius:3px;background:rgb{color};margin-right:5px"></span>'
+        f'{html.escape(text)}</span>' for color, text in items)
+    return f'<div style="font-size:14px">{swatches}</div>'
 
 
 def numbers_text(indices):
@@ -645,7 +701,7 @@ def refresh_table(session, scale_um, pixels_per_meter):
     return measurement_table(session, scale_um, pixels_per_meter)
 
 
-def edit(session, mode, scale_um=None, pixels_per_meter=None, event: gr.SelectData = None):
+def edit(session, mode, scale_um=None, pixels_per_meter=None, event: gr.SelectData = None, tag_class=None):
     skip = (gr.skip(),) * 5
     if not session:
         return skip
@@ -666,6 +722,8 @@ def edit(session, mode, scale_um=None, pixels_per_meter=None, event: gr.SelectDa
         return merge_click(session, x, y, scale_um, pixels_per_meter)
     if mode == FIX:
         return start_fix(session, x, y, scale_um, pixels_per_meter)
+    if mode == TAG:
+        return tag_click(session, x, y, tag_class, scale_um, pixels_per_meter)
     if mode == REVIEW:
         from shapely.geometry import Point
 
@@ -763,6 +821,89 @@ def mask_at(session, x, y):
     return hits[-1] if hits else None
 
 
+def tag_of(session, polygon):
+    return session.get("tags", {}).get(polygon.wkb)
+
+
+def class_list(session):
+    """Classes for this review: the default set plus any the user added."""
+    return session.setdefault("classes", list(DEFAULT_CLASSES))
+
+
+def class_color(session, name):
+    classes = class_list(session)
+    index = classes.index(name) if name in classes else len(classes)
+    return CLASS_COLORS[index % len(CLASS_COLORS)]
+
+
+def current_tags(session):
+    """Class of each current mask, in table order (None when untagged)."""
+    return [tag_of(session, polygon) for polygon in session["polygons"]] if session else []
+
+
+def carry_tag(session, old_polygons, new_polygons):
+    """Give masks made by merging or fixing the class of the mask they came from."""
+    tags = session.setdefault("tags", {})
+    name = next((tags.get(polygon.wkb) for polygon in old_polygons if tags.get(polygon.wkb)), None)
+    if name:
+        for polygon in new_polygons:
+            tags[polygon.wkb] = name
+
+
+def class_counts_text(session):
+    tags = current_tags(session)
+    counts = {name: tags.count(name) for name in class_list(session) if tags.count(name)}
+    untagged = tags.count(None)
+    parts = [f"{name} {count}" for name, count in counts.items()]
+    return "Tagged so far: " + (", ".join(parts) if parts else "none") + f"; {untagged} untagged."
+
+
+def tag_click(session, x, y, name, scale_um=None, pixels_per_meter=None):
+    """Tag the clicked mask with the chosen class; clicking it again with the same class untags it."""
+    name = (name or "").strip()
+    if not name:
+        raise gr.Error("Choose a class to tag with under Classes.")
+    index = mask_at(session, x, y)
+    if index is None:
+        raise gr.Error("Click inside a mask to tag it.")
+    if name not in class_list(session):
+        class_list(session).append(name)
+    polygon = session["polygons"][index]
+    remember(session)
+    tags = session.setdefault("tags", {})
+    if tags.get(polygon.wkb) == name:
+        del tags[polygon.wkb]
+        status = f"Specimen {index + 1} is no longer tagged {name}. "
+    else:
+        tags[polygon.wkb] = name
+        status = f"Specimen {index + 1} tagged {name}. "
+    # No highlight: the yellow highlight would hide the class colour just given.
+    session["selected"] = None
+    status += class_counts_text(session)
+    return session, review_image(session), None, status, measurement_table(session, scale_um, pixels_per_meter)
+
+
+def add_class(session, name):
+    """Add a class, such as a species name, to the list offered for tagging."""
+    name = (name or "").strip()
+    if not name:
+        raise gr.Error("Type a class name first.")
+    if not session:
+        raise gr.Error("Segment an image first.")
+    classes = class_list(session)
+    existing = next((known for known in classes if known.lower() == name.lower()), None)
+    if existing:
+        return session, gr.update(choices=classes, value=existing), "", f"\"{existing}\" is already a class."
+    classes.append(name)
+    return session, gr.update(choices=classes, value=name), "", f"Added the class \"{name}\". Click masks to tag them."
+
+
+def sync_classes(session):
+    """Show this review's classes in the class picker."""
+    classes = class_list(session) if session else list(DEFAULT_CLASSES)
+    return gr.update(choices=classes, value=classes[0])
+
+
 def count_edit(session, kind, number=1):
     edits = session.setdefault("mask_edits", {})
     edits[kind] = edits.get(kind, 0) + number
@@ -809,6 +950,7 @@ def merge_click(session, x, y, scale_um=None, pixels_per_meter=None):
                        f"or click \"{FIX}\".")
     remember(session)
     keep, drop = sorted((first, index))
+    carry_tag(session, [polygons[first], polygons[index]], [merged])
     polygons[keep] = merged
     polygons.pop(drop)
     count_edit(session, "merged")
@@ -948,6 +1090,7 @@ def apply_fix(session, editor, scale_um=None, pixels_per_meter=None):
         raise gr.Error("That would remove the whole mask. Use \"Remove a mask\" instead.")
     pieces = [piece for piece in pieces if piece.area >= MIN_PIECE_FRACTION * pieces[0].area]
     remember(session)
+    carry_tag(session, [polygons[index]], pieces)
     polygons[index] = pieces[0]
     polygons.extend(pieces[1:])
     count_edit(session, "fixed")
@@ -1011,6 +1154,9 @@ def export(session, sample, species, depth, age, scale_um, pixels_per_meter, cro
     for grain in grains:
         grain.measure()
     data = sef.get_foram_morphometrics(sef.get_summary(grains, pixels_per_meter), metadata=metadata)
+    tags = current_tags(session)
+    if any(tags):
+        data.insert(data.columns.get_loc("foram_id") + 1, "class", [name or "" for name in tags])
     if not session["directory"]:
         session["directory"] = mkdtemp(prefix="sef-web-")
     directory = Path(session["directory"])
@@ -1021,6 +1167,10 @@ def export(session, sample, species, depth, age, scale_um, pixels_per_meter, cro
     review = sef.review_counts(session.get("initial", session["polygons"]), session["polygons"])
     review["size_filters"] = session.get("size_filters", [])
     review["mask_edits"] = dict(session.get("mask_edits", {}))
+    if any(tags):
+        review["classes"] = {"defined": list(class_list(session)),
+                             "counts": {name: tags.count(name) for name in class_list(session) if name in tags},
+                             "untagged": tags.count(None)}
     log = sef.make_processing_log(
         interface="web app", image=provenance.get("image"), models=dict(MODEL_INFO) or None,
         segmentation=provenance.get("segmentation"), review=review, calibration=calibration,
@@ -1028,6 +1178,10 @@ def export(session, sample, species, depth, age, scale_um, pixels_per_meter, cro
         export={"crops_and_masks": bool(crops_and_masks), "specimens": len(data)},
     )
     sample_summary = sef.summarize_foram_morphometrics(data)
+    if any(tags):  # one row for all specimens, then one per class
+        by_class = sef.summarize_foram_morphometrics(data, group_by=["class"])
+        sample_summary.insert(0, "class", ALL_SPECIMENS.lower())
+        sample_summary = pd.concat([sample_summary, by_class], ignore_index=True)
     if not crops_and_masks:
         download = destination / f"{safe_name}_foram_data.csv"
         data.to_csv(download, index=False)
@@ -1092,7 +1246,14 @@ def build_app():
                     example_picker = gr.Examples(
                         [[str(EXAMPLES_DIR / name)] for name in examples], [example_image],
                         label="Or try an example (click a picture)", examples_per_page=len(examples))
-                mode = gr.Radio([REVIEW, ADD, BOX, REMOVE, MERGE, FIX, CALIBRATE], value=REVIEW, label="Review tool")
+                mode = gr.Radio([REVIEW, ADD, BOX, REMOVE, MERGE, FIX, TAG, CALIBRATE], value=REVIEW, label="Review tool")
+                with gr.Accordion("Classes", open=False) as classes_box:
+                    tag_class = gr.Radio(DEFAULT_CLASSES, value=DEFAULT_CLASSES[0], label="Class to tag with",
+                                         info=f"Choose \"{TAG}\", then click masks. Click a tagged mask "
+                                              "again with the same class to untag it.")
+                    with gr.Row():
+                        new_class = gr.Textbox(label="New class", placeholder="Globigerinoides ruber", scale=3)
+                        add_class_button = gr.Button("Add class", scale=1)
                 undo_button = gr.Button("Undo last edit")
                 scale = gr.Number(label="Printed scale-bar length (µm)", value=None)
                 known = gr.Number(label="Known calibration (pixels per meter, optional override)", value=None)
@@ -1115,8 +1276,10 @@ def build_app():
                         slider = gr.ImageSlider(label="Drag the handle: original photo on the left, masks "
                                                       "on the right", type="pil", format="jpeg", max_height=625,
                                                 interactive=False)
+                legend = gr.HTML("")
                 status = gr.Textbox(label="Status", interactive=False)
                 table = gr.Dataframe(label="Measurements", interactive=False, max_height=400)
+                summary_group = gr.Dropdown([ALL_SPECIMENS], value=ALL_SPECIMENS, label="Summary for")
                 summary = gr.Dataframe(label="Summary", interactive=False)
                 with gr.Row():
                     histogram_choice = gr.Dropdown(list(HISTOGRAM_CHOICES), value="Max Feret diameter",
@@ -1151,7 +1314,7 @@ def build_app():
                 run_example, [example_image, session],
                 [session, preview, sample, scale, known, download, status, table], concurrency_id="workflow").then(
                 fix_editor, [session], [fix_box, fix_canvas])
-        preview.select(edit, [session, mode, scale, known], [session, preview, download, status, table],
+        preview.select(edit, [session, mode, scale, known, tag_class], [session, preview, download, status, table],
                        concurrency_id="workflow").then(fix_editor, [session], [fix_box, fix_canvas])
         undo_button.click(undo, [session, scale, known], [session, preview, download, status, table],
                           concurrency_id="workflow").then(fix_editor, [session], [fix_box, fix_canvas])
@@ -1165,10 +1328,15 @@ def build_app():
             number.input(refresh_table, [session, scale, known], [table], concurrency_id="workflow")
         remove_small_button.click(remove_small, [session, min_size, scale, known],
                                   [session, preview, download, status, table], concurrency_id="workflow")
-        table.change(analysis, [session, scale, known, histogram_choice], [summary, histogram],
-                     concurrency_id="workflow", show_progress="hidden")
-        histogram_choice.change(analysis, [session, scale, known, histogram_choice], [summary, histogram],
-                                concurrency_id="workflow", show_progress="hidden")
+        analysis_inputs = [session, scale, known, histogram_choice, summary_group]
+        analysis_outputs = [summary, histogram, summary_group, legend]
+        table.change(analysis, analysis_inputs, analysis_outputs, concurrency_id="workflow", show_progress="hidden")
+        for control in (histogram_choice, summary_group):
+            control.input(analysis, analysis_inputs, analysis_outputs, concurrency_id="workflow",
+                          show_progress="hidden")
+        add_class_button.click(add_class, [session, new_class], [session, tag_class, new_class, status])
+        new_class.submit(add_class, [session, new_class], [session, tag_class, new_class, status])
+        mode.change(lambda chosen: gr.update(open=True) if chosen == TAG else gr.skip(), [mode], [classes_box])
         compare_tab.select(compare_images, [session], [slider], concurrency_id="workflow")
         filter_choice.change(filter_range, [session, filter_choice, scale, known], [filter_low, filter_high],
                              concurrency_id="workflow").then(

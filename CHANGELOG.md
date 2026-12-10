@@ -53,12 +53,28 @@ point, see the
   anything is removed. **Remove specimens outside the range** deletes them;
   it can be undone and is recorded in the processing log's
   `review.size_filters` with the measurement, limits, unit and count.
+- **Tag specimens with a class** in the browser prototype: choose a class
+  (planktic, benthic, fragment and other by default, plus any the user adds,
+  such as species names) and click masks to tag or untag them. Tagged masks
+  are coloured by class with a key under the image; the table gains a Class
+  column; **Summary for** restricts the summary and histogram to one class.
+  Tags follow merges and brush fixes, can be undone, and the class list
+  carries over to the next image. Exports add a `class` column after
+  `foram_id`, one summary row per class, and `review.classes` (classes,
+  counts, untagged) in the processing log.
+
 
 ### Changed
 
 - The browser prototype accepts uploads up to 100 MB instead of 50 MB. On
   Hugging Face ZeroGPU, detection reserves more GPU time for images over
   20 megapixels, up to 120 s.
+
+### Fixed
+
+- `summarize_foram_morphometrics(..., group_by=[one_column])` wrote group
+  values as tuples, such as `('planktic',)`, because recent pandas returns
+  tuple keys when grouping by a list.
 
 ## [0.3.1] - 2026-12-08
 

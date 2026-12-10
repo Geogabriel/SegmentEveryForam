@@ -80,3 +80,15 @@ def test_size_distribution_figure(tmp_path):
     assert figure.axes[0].get_title() == '5 specimens'
     empty = plot_size_distribution([], 'x')
     assert empty.axes[0].texts[0].get_text() == 'No specimens'
+
+
+def test_summary_grouped_by_one_column_keeps_plain_values():
+    import pandas as pd
+    import segmenteveryforam as sef
+    data = pd.DataFrame({name: [1.0, 2.0, 3.0] for name in [
+        'area_mm2', 'perimeter_mm', 'major_diameter_mm', 'minor_diameter_mm', 'equivalent_diameter_mm',
+        'aspect_ratio', 'elongation', 'roundness', 'circularity', 'perimeter_area_ratio']})
+    data['sample_id'] = ['a', 'a', 'b']
+    summary = sef.summarize_foram_morphometrics(data, group_by=['sample_id'])
+    assert list(summary['sample_id']) == ['a', 'b']
+    assert list(summary['n_specimens']) == [2, 1]
