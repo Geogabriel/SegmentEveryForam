@@ -11,7 +11,7 @@ foraminiferal image segmentation and analysis.
 
 setuptools.setup(
     name="segmenteveryforam",
-    version="0.3.1",
+    version="0.4.0",
     author="Gabriel Ojo",
     description="A U-Net and SAM-based package for segmenting foraminifera in images",
     keywords="foraminifera, micropaleontology, image segmentation, morphometrics, segment anything model",

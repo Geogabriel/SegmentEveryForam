@@ -10,7 +10,7 @@ SegmentEveryForam was created from
 point, see the
 [Segmenteverygrain changelog](https://github.com/zsylvester/segmenteverygrain/blob/main/CHANGELOG.md).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-10
 
 ### Added
 
@@ -346,6 +346,7 @@ First release of SegmentEveryForam.
 - The Segmenteverygrain JOSS paper sources (`paper/`) and the workflow that
   built them. The paper is cited in the README and `CITATION.cff`.
 
+[0.4.0]: https://github.com/Geogabriel/SegmentEveryForam/releases/tag/v0.4.0
 [0.3.1]: https://github.com/Geogabriel/SegmentEveryForam/releases/tag/v0.3.1
 [0.3.0]: https://github.com/Geogabriel/SegmentEveryForam/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Geogabriel/SegmentEveryForam/releases/tag/v0.2.0
