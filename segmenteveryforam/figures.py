@@ -4,6 +4,7 @@
 prediction, the box prompts made from it, and the masks SAM returned.
 ``plot_labelled_specimens`` shows the exported specimens numbered with the
 same ``foram_id`` values as the measurements table.
+``plot_size_distribution`` is a histogram of one size measurement.
 
 Both draw on a plain :class:`matplotlib.figure.Figure`, without pyplot, so
 they work in scripts and web servers as well as in notebooks.
@@ -173,3 +174,47 @@ def plot_labelled_specimens(image, polygons, *, ids=None, path=None, dpi=200, ti
     if path is not None:
         fig.savefig(path, dpi=dpi)
     return fig
+
+
+def plot_size_distribution(values, label, *, highlight=None, title=None, path=None, dpi=150):
+    """Histogram of one size measurement, such as maximum Feret diameter in µm.
+
+    Parameters
+    ----------
+    values : sequence of float
+        One value per specimen.
+    label : str
+        Axis label, including the unit.
+    highlight : float, optional
+        Value of one specimen to mark with a vertical line, such as the
+        specimen selected in the review.
+    title : str, optional
+        Figure title. Defaults to the number of specimens.
+    path : str or pathlib.Path, optional
+        Where to save the figure. It is returned either way.
+    """
+    values = np.asarray([value for value in values if np.isfinite(value)], dtype=float)
+    figure = Figure(figsize=(5, 3.4), dpi=dpi, layout="constrained")
+    ax = figure.add_subplot()
+    if len(values):
+        edges = np.histogram_bin_edges(values, bins="auto")
+        if len(edges) > 31:  # keep bars readable for large samples
+            edges = np.histogram_bin_edges(values, bins=30)
+        ax.hist(values, bins=edges, color=INTERIOR_COLOR, edgecolor="white", linewidth=0.8)
+        for value, style in ((np.median(values), "--"), (np.percentile(values, 95), ":")):
+            ax.axvline(value, color="0.25", linestyle=style, linewidth=1.2)
+        ax.plot([], [], color="0.25", linestyle="--", label=f"median {np.median(values):.4g}")
+        ax.plot([], [], color="0.25", linestyle=":", label=f"95th percentile {np.percentile(values, 95):.4g}")
+        if highlight is not None and np.isfinite(highlight):
+            ax.axvline(highlight, color=BOUNDARY_COLOR, linewidth=2.5, label=f"selected {highlight:.4g}")
+        ax.legend(frameon=False, fontsize=8)
+        ax.yaxis.get_major_locator().set_params(integer=True)
+    else:
+        ax.text(0.5, 0.5, "No specimens", ha="center", va="center", transform=ax.transAxes)
+    ax.set_xlabel(label)
+    ax.set_ylabel("Number of specimens")
+    ax.set_title(title or f"{len(values)} specimens", fontsize=10)
+    ax.spines[["top", "right"]].set_visible(False)
+    if path is not None:
+        figure.savefig(path)
+    return figure
