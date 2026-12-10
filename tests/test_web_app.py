@@ -521,7 +521,7 @@ class TestSizeAnalysis(unittest.TestCase):
         self.assertGreater(row['Major axis (px)'], row['Max Feret (px)'])  # the ellipse overstates a rectangle
 
     def test_summary_has_mean_sd_median_and_95th_percentile(self):
-        summary, figure = web_app.analysis(self.session, None, 500e3, 'Max Feret diameter')
+        summary, figure, _, _ = web_app.analysis(self.session, None, 500e3, 'Max Feret diameter')
         frame = summary.value
         self.assertEqual(frame['headers'], web_app.SUMMARY_COLUMNS)
         rows = {row[0]: row[1:] for row in frame['data']}
@@ -534,17 +534,17 @@ class TestSizeAnalysis(unittest.TestCase):
 
     def test_histogram_uses_micrometres_and_marks_the_selected_specimen(self):
         self.session['selected'] = 0
-        _, figure = web_app.analysis(self.session, None, 500e3, 'Min Feret diameter (sieve check)')
+        _, figure, _, _ = web_app.analysis(self.session, None, 500e3, 'Min Feret diameter (sieve check)')
         ax = figure.axes[0]
         self.assertIn('µm', ax.get_xlabel())
         self.assertIn('Min Feret', ax.get_xlabel())
         self.assertTrue(any('selected 40' in text.get_text() for text in ax.get_legend().get_texts()))
-        _, figure = web_app.analysis(self.session, None, None, None)
+        _, figure, _, _ = web_app.analysis(self.session, None, None, None)
         self.assertIn('px', figure.axes[0].get_xlabel())
         self.assertIn('Max Feret', figure.axes[0].get_xlabel())
 
     def test_empty_review(self):
-        summary, figure = web_app.analysis(new_session([]), None, None, None)
+        summary, figure, _, _ = web_app.analysis(new_session([]), None, None, None)
         self.assertIsNone(figure)
         self.assertEqual(summary.value['headers'], web_app.SUMMARY_COLUMNS)
 
@@ -607,3 +607,84 @@ def test_filled_range_keeps_every_specimen():
         low, high = web_app.filter_range(session, choice)
         _, _, status = web_app.preview_filter(session, choice, low, high)
         assert session['marked']['indices'] == [], (choice, status)
+
+
+class TestTags(unittest.TestCase):
+
+    def setUp(self):
+        self.session = new_session([shapely.box(10, 10, 50, 50), shapely.box(60, 60, 100, 100),
+                                    shapely.box(120, 120, 140, 140)])
+
+    def tag(self, x, y, name):
+        return web_app.edit(self.session, web_app.TAG, None, None, click(x, y), name)
+
+    def test_tagging_toggling_and_undo(self):
+        result = self.tag(30, 30, 'planktic')
+        self.assertIn('Specimen 1 tagged planktic', result[3])
+        self.assertIn('planktic 1; 2 untagged', result[3])
+        self.tag(80, 80, 'benthic')
+        self.assertEqual(web_app.current_tags(self.session), ['planktic', 'benthic', None])
+        result = self.tag(30, 30, 'planktic')  # same class again untags
+        self.assertIn('no longer tagged', result[3])
+        self.assertEqual(web_app.current_tags(self.session), [None, 'benthic', None])
+        web_app.undo(self.session)
+        self.assertEqual(web_app.current_tags(self.session), ['planktic', 'benthic', None])
+        with self.assertRaises(gr.Error):
+            self.tag(5, 5, 'planktic')
+        with self.assertRaises(gr.Error):
+            self.tag(30, 30, '')
+
+    def test_table_legend_and_colours(self):
+        headers = web_app.measurement_table(self.session).value['headers']
+        self.assertNotIn('Class', headers)
+        self.tag(30, 30, 'fragment')
+        table = web_app.measurement_table(self.session).value
+        self.assertEqual([row[table['headers'].index('Class')] for row in table['data']], ['fragment', '', ''])
+        legend = web_app.class_legend(self.session)
+        self.assertIn('fragment (1)', legend)
+        self.assertIn('untagged (2)', legend)
+        image = np.asarray(web_app.review_image(self.session))
+        self.assertGreater(abs(int(image[30, 30, 0]) - int(image[130, 130, 0])), 5)  # class vs untagged grey
+
+    def test_new_classes_and_tags_follow_merges_and_removal(self):
+        session, picker, box, status = web_app.add_class(self.session, ' G. ruber ')
+        self.assertEqual(picker['value'], 'G. ruber')
+        self.assertIn('G. ruber', web_app.class_list(session))
+        _, picker, _, status = web_app.add_class(self.session, 'g. RUBER')
+        self.assertIn('already a class', status)
+        self.tag(30, 30, 'G. ruber')
+        self.session['polygons'][1] = shapely.box(50, 10, 90, 50)  # touching the first mask
+        web_app.edit(self.session, web_app.MERGE, None, None, click(30, 30))
+        web_app.edit(self.session, web_app.MERGE, None, None, click(70, 30))
+        self.assertEqual(web_app.current_tags(self.session), ['G. ruber', None])
+        web_app.edit(self.session, web_app.REMOVE, None, None, click(30, 30))
+        self.assertEqual(web_app.current_tags(self.session), [None])
+
+    def test_summary_per_class(self):
+        self.tag(30, 30, 'planktic')
+        self.tag(80, 80, 'planktic')
+        summary, _, groups, legend = web_app.analysis(self.session, None, None, None, 'planktic')
+        self.assertEqual(groups['choices'], ['All specimens', 'planktic', 'Untagged'])
+        self.assertIn('Summary of 2 specimens (planktic)', summary.label)
+        summary, _, _, _ = web_app.analysis(self.session, None, None, None, 'Untagged')
+        self.assertIn('Summary of 1 specimen (Untagged)', summary.label)
+        summary, _, groups, _ = web_app.analysis(self.session, None, None, None, 'benthic')
+        self.assertEqual(groups['value'], 'All specimens')  # no benthic specimens
+
+    def test_export_has_class_column_summary_rows_and_log(self):
+        import json
+        import zipfile
+        import io
+        import pandas as pd
+        self.tag(30, 30, 'planktic')
+        self.tag(80, 80, 'benthic')
+        _, files, _ = web_app.export(self.session, 'S1', '', None, None, None, 500e3, True)
+        with zipfile.ZipFile(files[0]) as archive:
+            data = pd.read_csv(io.BytesIO(archive.read('foram_data.csv')), keep_default_na=False)
+            summary = pd.read_csv(io.BytesIO(archive.read('foram_summary.csv')))
+            log = json.loads(archive.read('processing_log.json'))
+        self.assertEqual(list(data['class']), ['planktic', 'benthic', ''])
+        self.assertEqual(list(data.columns).index('class'), list(data.columns).index('foram_id') + 1)
+        self.assertEqual(list(summary['class'].fillna('')), ['all specimens', 'planktic', 'benthic', ''])
+        self.assertEqual(log['review']['classes']['counts'], {'planktic': 1, 'benthic': 1})
+        self.assertEqual(log['review']['classes']['untagged'], 1)
