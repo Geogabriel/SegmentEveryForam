@@ -725,3 +725,22 @@ class TestTiming(unittest.TestCase):
 
     def test_no_prompts_no_timing(self):
         self.assertIsNone(web_app.prompt_timing({'polygons': []}))
+
+
+def test_exports_are_named_after_the_sample():
+    import tempfile
+    from pathlib import Path
+    session = new_session([shapely.box(10, 10, 50, 50)])
+    _, files, _ = web_app.export(session, 'ODP 1208 / 3H-2', '', None, None, None, 500e3, True)
+    assert Path(files[0]).name == 'SEF_ODP_1208_3H-2.zip'
+    _, files, _ = web_app.export(session, 'S1', '', None, None, None, 500e3, False)
+    assert sorted(Path(f).name for f in files) == ['SEF_S1_foram_data.csv', 'SEF_S1_foram_summary.csv',
+                                                    'SEF_S1_processing_log.json']
+    web_app.clear_session(session)
+
+
+def test_theme_builds_and_launch_helper_exists():
+    theme = web_app.theme()
+    assert 'Figtree' in str(theme.font)
+    assert callable(web_app.launch)
+    assert "classList.toggle('dark')" in web_app.TOGGLE_JS
