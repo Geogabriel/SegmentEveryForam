@@ -72,6 +72,10 @@ point, see the
 
 ### Fixed
 
+- The arrow pointer over the review image showed only when the app was
+  started with `python web_app.py` or on the Space; launched any other way,
+  for example `build_app().launch(share=True)` in Colab, it was still a
+  crosshair. The style now travels with the app.
 - `summarize_foram_morphometrics(..., group_by=[one_column])` wrote group
   values as tuples, such as `('planktic',)`, because recent pandas returns
   tuple keys when grouping by a list.
