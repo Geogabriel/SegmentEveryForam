@@ -12,6 +12,8 @@ point, see the
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-11
+
 ### Added
 
 - In the browser prototype, **Zoom in where you click** zooms the Review
@@ -395,7 +397,8 @@ First release of SegmentEveryForam.
 - The Segmenteverygrain JOSS paper sources (`paper/`) and the workflow that
   built them. The paper is cited in the README and `CITATION.cff`.
 
-[Unreleased]: https://github.com/Geogabriel/SegmentEveryForam/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Geogabriel/SegmentEveryForam/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Geogabriel/SegmentEveryForam/releases/tag/v0.5.0
 [0.4.0]: https://github.com/Geogabriel/SegmentEveryForam/releases/tag/v0.4.0
 [0.3.1]: https://github.com/Geogabriel/SegmentEveryForam/releases/tag/v0.3.1
 [0.3.0]: https://github.com/Geogabriel/SegmentEveryForam/releases/tag/v0.3.0
