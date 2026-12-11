@@ -14,6 +14,16 @@ point, see the
 
 ### Added
 
+- In the browser prototype, **Zoom in where you click** zooms the Review
+  masks picture two times around the click (up to a window 80 px across);
+  **Zoom out** and **Whole image** step back. Every review tool works on the
+  zoomed view, and choosing a table row while zoomed brings that specimen
+  into view. Compare with original always shows the whole image.
+- **Remove specimens by number** removes the typed specimens ("100, 101" or
+  "5-7"), undoable and logged in `review.mask_edits`.
+- A click just outside a small mask (within 0.8% of the shown picture's
+  width) now picks it, for inspecting, removing, merging, fixing and tagging.
+  Adding a missed specimen still needs a click on unmasked ground.
 - `touches_edge(polygons, image_shape, margin=2)` flags specimens cut off by
   the image border, whose measurements are incomplete (like ImageJ's "exclude
   on edges").

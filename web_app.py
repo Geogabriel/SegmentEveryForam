@@ -62,6 +62,7 @@ MERGE = "Merge two masks"
 FIX = "Fix a mask (brush and eraser)"
 CALIBRATE = "Mark scale-bar endpoints"
 TAG = "Tag specimens with a class"
+ZOOM = "Zoom in where you click"
 # Classes offered for tagging; users can add their own, such as species names.
 DEFAULT_CLASSES = ["planktic", "benthic", "fragment", "other"]
 CLASS_COLORS = [(0, 190, 170), (240, 130, 40), (90, 140, 255), (220, 90, 200), (150, 200, 60),
@@ -249,17 +250,70 @@ def label_font(size):
         return ImageFont.load_default()
 
 
-def review_image(session):
-    canvas = Image.fromarray(session["image"]).convert("RGBA")
-    # Scale labels and markers with the image so they stay legible when the
-    # preview is shrunk to fit the page.
+# Zooming shows part of the image, enlarged so it fills at least this many
+# pixels across, and never zooms in further than a window this many pixels wide.
+ZOOM_SHOWN_PX = 1400
+ZOOM_MIN_WINDOW_PX = 80
+
+
+def max_zoom(session):
+    height, width = session["image"].shape[:2]
+    return max(1.0, max(width, height) / ZOOM_MIN_WINDOW_PX)
+
+
+def view_window(session):
+    """The part of the image shown in Review masks, as (x0, y0, x1, y1, enlargement)."""
+    height, width = session["image"].shape[:2]
+    view = session.get("view")
+    if not view or view["zoom"] <= 1:
+        return 0, 0, width, height, 1
+    zoom = min(view["zoom"], max_zoom(session))
+    window_w, window_h = max(1, round(width / zoom)), max(1, round(height / zoom))
+    cx, cy = view["center"]
+    x0 = int(min(max(0, round(cx - window_w / 2)), width - window_w))
+    y0 = int(min(max(0, round(cy - window_h / 2)), height - window_h))
+    factor = max(1, ZOOM_SHOWN_PX / max(window_w, window_h))
+    return x0, y0, x0 + window_w, y0 + window_h, factor
+
+
+def image_point(session, x, y):
+    """Image pixel under a click on the (possibly zoomed) Review masks picture."""
+    x0, y0, _, _, factor = view_window(session)
+    if factor == 1:
+        return x0 + x, y0 + y
+    return round(x0 + x / factor, 1), round(y0 + y / factor, 1)
+
+
+def review_image(session, whole=False):
+    """The image with every mask outlined and numbered; zoomed in when a zoom is set."""
+    height, width = session["image"].shape[:2]
+    x0, y0, x1, y1, factor = (0, 0, width, height, 1) if whole else view_window(session)
+    canvas = Image.fromarray(session["image"][y0:y1, x0:x1]).convert("RGBA")
+    if factor != 1:
+        canvas = canvas.resize((round((x1 - x0) * factor), round((y1 - y0) * factor)), Image.Resampling.BICUBIC)
+
+    def shown(coords):
+        if factor == 1 and not x0 and not y0:
+            return list(coords)
+        return [((px - x0) * factor, (py - y0) * factor) for px, py in coords]
+
+    # Scale labels and markers with the picture so they stay legible when it is
+    # shrunk to fit the page.
     unit = max(1, round(max(canvas.size) / 1000))
     overlay = Image.new("RGBA", canvas.size)
     draw = ImageDraw.Draw(overlay)
     selected = session.get("selected")
     tags = current_tags(session)
     by_class = any(tags)
+    margin = 50 / factor  # draw masks just outside the window too, so their outlines run off the edge
+
+    def visible(polygon):
+        bx0, by0, bx1, by1 = polygon.bounds
+        return bx1 >= x0 - margin and bx0 <= x1 + margin and by1 >= y0 - margin and by0 <= y1 + margin
+
     for index, polygon in enumerate(session["polygons"]):
+        if not visible(polygon):
+            continue
         if by_class:  # once anything is tagged, colour masks by class
             color = class_color(session, tags[index]) if tags[index] else UNTAGGED_COLOR
         else:
@@ -268,29 +322,30 @@ def review_image(session):
             outline, fill, width = (*HIGHLIGHT, 255), (*HIGHLIGHT, 90), 5 * unit
         else:
             outline, fill, width = (*color, 255), (*color, 65), 2 * unit
-        draw.polygon(list(polygon.exterior.coords), fill=fill, outline=outline, width=width)
+        draw.polygon(shown(polygon.exterior.coords), fill=fill, outline=outline, width=width)
         for ring in polygon.interiors:
-            draw.polygon(list(ring.coords), fill=(0, 0, 0, 0), outline=outline, width=width)
+            draw.polygon(shown(ring.coords), fill=(0, 0, 0, 0), outline=outline, width=width)
     marked = session.get("marked") or {}
     for index in marked.get("indices", []):
-        if index < len(session["polygons"]):
+        if index < len(session["polygons"]) and visible(session["polygons"][index]):
             polygon = session["polygons"][index]
             color = (*MARK_COLORS[marked.get("kind", "filter")], 255)
-            draw.polygon(list(polygon.exterior.coords), outline=color, width=6 * unit)
+            draw.polygon(shown(polygon.exterior.coords), outline=color, width=6 * unit)
     canvas = Image.alpha_composite(canvas, overlay).convert("RGB")
     draw = ImageDraw.Draw(canvas)
-    font = label_font(16 * unit)
+    font = label_font(max(16 * unit, round(max(canvas.size) / 45)))
     for index, polygon in enumerate(session["polygons"], start=1):
-        point = polygon.representative_point()
-        draw.text((point.x, point.y), str(index), font=font, anchor="mm", fill="white",
-                  stroke_width=2 * unit, stroke_fill="black")
-    points = session["points"]
+        if visible(polygon):
+            point = polygon.representative_point()
+            draw.text(shown([(point.x, point.y)])[0], str(index), font=font, anchor="mm", fill="white",
+                      stroke_width=2 * unit, stroke_fill="black")
+    points = shown(session["points"])
     if len(points) == 2:
         draw.line(points, fill="yellow", width=3 * unit)
     radius = 5 * unit
     for x, y in points:
         draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill="yellow", outline="black", width=unit)
-    corners = session.get("box_points") or []
+    corners = shown(session.get("box_points") or [])
     if len(corners) >= 2:  # the box so far: the rectangle around the clicked corners
         xs, ys = zip(*corners)
         draw.rectangle((min(xs), min(ys), max(xs), max(ys)), outline="cyan", width=2 * unit)
@@ -607,6 +662,9 @@ def select_row(session, scale_um, pixels_per_meter, event: gr.SelectData):
     row = event.index[0] if isinstance(event.index, (list, tuple)) else event.index
     if row is None or not 0 <= row < len(session["polygons"]):
         return gr.skip(), gr.skip(), gr.skip(), gr.skip()
+    if session.get("view"):  # zoomed in: bring the specimen into view
+        point = session["polygons"][row].centroid
+        session["view"]["center"] = (point.x, point.y)
     return highlight(session, row, scale_um, pixels_per_meter)
 
 
@@ -798,7 +856,7 @@ def compare_images(session):
     """The original photo and the review image, for the before/after slider."""
     if not session:
         return None
-    return Image.fromarray(session["image"]).convert("RGB"), review_image(session).convert("RGB")
+    return Image.fromarray(session["image"]).convert("RGB"), review_image(session, whole=True).convert("RGB")
 
 def refresh_table(session, scale_um, pixels_per_meter):
     check_scale_length(session, scale_um)
@@ -809,10 +867,12 @@ def edit(session, mode, scale_um=None, pixels_per_meter=None, event: gr.SelectDa
     skip = (gr.skip(),) * 5
     if not session:
         return skip
-    x, y = event.index
+    x, y = image_point(session, *event.index)
     image = session["image"]
     if not (0 <= x < image.shape[1] and 0 <= y < image.shape[0]):
         return skip
+    if mode == ZOOM:
+        return zoom_at(session, x, y)
     polygons = session["polygons"]
     if mode != BOX:
         session["box_points"] = []
@@ -829,11 +889,7 @@ def edit(session, mode, scale_um=None, pixels_per_meter=None, event: gr.SelectDa
     if mode == TAG:
         return tag_click(session, x, y, tag_class, scale_um, pixels_per_meter)
     if mode == REVIEW:
-        from shapely.geometry import Point
-
-        hits = [i for i, polygon in enumerate(polygons) if polygon.covers(Point(x, y))]
-        session, preview, status, table = highlight(
-            session, hits[-1] if hits else None, scale_um, pixels_per_meter)
+        session, preview, status, table = highlight(session, mask_at(session, x, y), scale_um, pixels_per_meter)
         return session, preview, gr.skip(), status, table
     if mode == CALIBRATE:
         import segmenteveryforam as sef
@@ -865,10 +921,14 @@ def edit(session, mode, scale_um=None, pixels_per_meter=None, event: gr.SelectDa
         point = Point(x, y)
         hits = [i for i, polygon in enumerate(polygons) if polygon.covers(point)]
         if mode == REMOVE:
-            if not hits:
+            index = mask_at(session, x, y)
+            if index is None:
                 raise gr.Error("Click inside the mask you want to remove.")
             remember(session)
-            polygons.pop(hits[-1])
+            polygons.pop(index)
+            status = f"Removed specimen {index + 1}; {len(polygons)} specimens in the current review."
+            return session, review_image(session), None, status, measurement_table(
+                session, scale_um, pixels_per_meter)
         else:
             if hits:
                 raise gr.Error("Click an unmasked specimen to add it.")
@@ -890,6 +950,74 @@ def edit(session, mode, scale_um=None, pixels_per_meter=None, event: gr.SelectDa
                 session, scale_um, pixels_per_meter)
         status = f"{len(polygons)} specimens in the current review."
     return session, review_image(session), None, status, measurement_table(session, scale_um, pixels_per_meter)
+
+
+def zoom_status(session):
+    zoom = session.get("view", {}) and session["view"]["zoom"]
+    if not zoom or zoom <= 1:
+        return "Showing the whole image."
+    return (f"Zoomed in {zoom:g}×. Click again to zoom further, choose a review tool to edit masks here, "
+            "or use Zoom out or Whole image.")
+
+
+def zoom_at(session, x, y):
+    """Zoom in two times, centred on the clicked point."""
+    zoom = session.get("view", {}) and session["view"]["zoom"] or 1
+    session["view"] = {"zoom": min(zoom * 2, max_zoom(session)), "center": (x, y)}
+    return session, review_image(session), gr.skip(), zoom_status(session), gr.skip()
+
+
+def zoom_out(session):
+    if not session or not session.get("view"):
+        return gr.skip(), gr.skip(), gr.skip()
+    session["view"]["zoom"] /= 2
+    if session["view"]["zoom"] <= 1:
+        session["view"] = None
+    return session, review_image(session), zoom_status(session)
+
+
+def whole_image(session):
+    if not session or not session.get("view"):
+        return gr.skip(), gr.skip(), gr.skip()
+    session["view"] = None
+    return session, review_image(session), zoom_status(session)
+
+
+def parse_numbers(text, count):
+    """Specimen numbers typed as "100, 101" or "5-7"; raises gr.Error for anything else."""
+    numbers = set()
+    for part in (text or "").replace(";", ",").replace(" ", ",").split(","):
+        if not part:
+            continue
+        low, _, high = part.partition("-")
+        try:
+            low, high = int(low), int(high or low)
+        except ValueError:
+            raise gr.Error(f"\"{part}\" is not a specimen number. Type numbers like 100, 101 or 5-7.")
+        if low > high:
+            low, high = high, low
+        numbers.update(range(low, high + 1))
+    if not numbers:
+        raise gr.Error("Type the numbers of the specimens to remove, for example 100, 101.")
+    missing = sorted(number for number in numbers if not 1 <= number <= count)
+    if missing:
+        raise gr.Error(f"There is no specimen {numbers_text([number - 1 for number in missing])}; "
+                       f"the masks are numbered 1 to {count}.")
+    return sorted(numbers)
+
+
+def remove_numbers(session, text, scale_um=None, pixels_per_meter=None):
+    """Remove the specimens with the typed numbers."""
+    if not session or not session["polygons"]:
+        raise gr.Error("Segment an image first.")
+    numbers = parse_numbers(text, len(session["polygons"]))
+    remember(session)
+    drop = {number - 1 for number in numbers}
+    session["polygons"] = [polygon for index, polygon in enumerate(session["polygons"]) if index not in drop]
+    count_edit(session, "removed_by_number", len(drop))
+    status = (f"Removed specimen{'s' if len(drop) != 1 else ''} {numbers_text(sorted(drop))}; "
+              f"{len(session['polygons'])} remain{'s' if len(session['polygons']) == 1 else ''}. The others are renumbered. Undo last edit brings them back.")
+    return session, review_image(session), None, status, measurement_table(session, scale_um, pixels_per_meter), ""
 
 
 BOX_CLICKS = 4
@@ -931,12 +1059,25 @@ def add_with_box(session, x, y, scale_um=None, pixels_per_meter=None):
     return session, review_image(session), None, status, measurement_table(session, scale_um, pixels_per_meter)
 
 
+# A click this far outside a mask (as a fraction of the picture's width on
+# screen) still picks it, so small masks are easy to hit.
+CLICK_TOLERANCE = 0.008
+
+
 def mask_at(session, x, y):
-    """Index of the topmost mask covering pixel (x, y), or None."""
+    """Index of the topmost mask covering pixel (x, y), or of the nearest mask just next to it, or None."""
     from shapely.geometry import Point
 
-    hits = [i for i, polygon in enumerate(session["polygons"]) if polygon.covers(Point(x, y))]
-    return hits[-1] if hits else None
+    point = Point(x, y)
+    hits = [i for i, polygon in enumerate(session["polygons"]) if polygon.covers(point)]
+    if hits:
+        return hits[-1]
+    x0, y0, x1, y1, factor = view_window(session)
+    # The tolerance is a fixed share of what is on screen, so it shrinks as you zoom in.
+    tolerance = CLICK_TOLERANCE * max(x1 - x0, y1 - y0)
+    near = [(polygon.distance(point), i) for i, polygon in enumerate(session["polygons"])
+            if polygon.distance(point) <= tolerance]
+    return min(near)[1] if near else None
 
 
 def tag_of(session, polygon):
@@ -1453,7 +1594,7 @@ def build_app():
                     example_picker = gr.Examples(
                         [[str(EXAMPLES_DIR / name)] for name in examples], [example_image],
                         label="Or try an example (click a picture)", examples_per_page=len(examples))
-                mode = gr.Radio([REVIEW, ADD, BOX, REMOVE, MERGE, FIX, TAG, CALIBRATE], value=REVIEW, label="Review tool")
+                mode = gr.Radio([REVIEW, ZOOM, ADD, BOX, REMOVE, MERGE, FIX, TAG, CALIBRATE], value=REVIEW, label="Review tool")
                 with gr.Accordion("Classes", open=False) as classes_box:
                     tag_class = gr.Radio(DEFAULT_CLASSES, value=DEFAULT_CLASSES[0], label="Class to tag with",
                                          info=f"Choose \"{TAG}\", then click masks. Click a tagged mask "
@@ -1467,6 +1608,10 @@ def build_app():
                 with gr.Row():
                     min_size = gr.Number(label="Minimum size (µm, equivalent diameter)", value=None, scale=2)
                     remove_small_button = gr.Button("Remove smaller specimens", scale=1)
+                with gr.Row():
+                    remove_numbers_box = gr.Textbox(label="Remove specimens by number", placeholder="100, 101",
+                                                    scale=2)
+                    remove_numbers_button = gr.Button("Remove these specimens", scale=1)
                 remove_edge_button = gr.Button("Remove specimens on the image edge")
                 with gr.Accordion("Filter by measurement", open=False):
                     filter_choice = gr.Dropdown(list(FILTER_CHOICES), value=None, label="Measurement",
@@ -1480,6 +1625,9 @@ def build_app():
                     with gr.Tab("Review masks", id="review"):
                         preview = gr.Image(label="Specimen masks", interactive=False, height=625, format="png",
                                            elem_id="review-image")
+                        with gr.Row():
+                            zoom_out_button = gr.Button("Zoom out", size="sm")
+                            whole_button = gr.Button("Whole image", size="sm")
                     with gr.Tab("Compare with original", id="compare") as compare_tab:
                         slider = gr.ImageSlider(label="Drag the handle: original photo on the left, masks "
                                                       "on the right", type="pil", format="jpeg", max_height=625,
@@ -1542,6 +1690,11 @@ def build_app():
                 [summary, histogram, summary_group, legend], concurrency_id="workflow", show_progress="hidden")
         remove_small_button.click(remove_small, [session, min_size, scale, known],
                                   [session, preview, download, status, table], concurrency_id="workflow")
+        zoom_out_button.click(zoom_out, [session], [session, preview, status], concurrency_id="workflow")
+        whole_button.click(whole_image, [session], [session, preview, status], concurrency_id="workflow")
+        for trigger in (remove_numbers_button.click, remove_numbers_box.submit):
+            trigger(remove_numbers, [session, remove_numbers_box, scale, known],
+                    [session, preview, download, status, table, remove_numbers_box], concurrency_id="workflow")
         remove_edge_button.click(remove_edge, [session, scale, known], [session, preview, download, status, table],
                                  concurrency_id="workflow")
         analysis_inputs = [session, scale, known, histogram_choice, summary_group]
