@@ -16,6 +16,14 @@ point, see the
 
 ### Added
 
+- In the browser prototype, **Split touching specimens** cuts the clicked
+  mask along the narrow necks between the specimens it covers
+  (distance-transform watershed, like ImageJ's Watershed). It runs on the CPU.
+  A part must be at least 30% as wide as the widest one and stand 12% above
+  the neck, so single and lobed specimens are left whole (no false splits on
+  the 25 example masks; 294 of 297 synthetic touching pairs split within 8%
+  of their true areas). Tags carry over, and splits are logged in
+  `review.mask_edits`.
 - In the browser prototype, **Zoom in where you click** zooms the Review
   masks picture two times around the click (up to a window 80 px across);
   **Zoom out** and **Whole image** step back. Every review tool works on the

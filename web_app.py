@@ -63,6 +63,7 @@ FIX = "Fix a mask (brush and eraser)"
 CALIBRATE = "Mark scale-bar endpoints"
 TAG = "Tag specimens with a class"
 ZOOM = "Zoom in where you click"
+SPLIT = "Split touching specimens"
 # Classes offered for tagging; users can add their own, such as species names.
 DEFAULT_CLASSES = ["planktic", "benthic", "fragment", "other"]
 CLASS_COLORS = [(0, 190, 170), (240, 130, 40), (90, 140, 255), (220, 90, 200), (150, 200, 60),
@@ -886,6 +887,8 @@ def edit(session, mode, scale_um=None, pixels_per_meter=None, event: gr.SelectDa
         return merge_click(session, x, y, scale_um, pixels_per_meter)
     if mode == FIX:
         return start_fix(session, x, y, scale_um, pixels_per_meter)
+    if mode == SPLIT:
+        return split_click(session, x, y, scale_um, pixels_per_meter)
     if mode == TAG:
         return tag_click(session, x, y, tag_class, scale_um, pixels_per_meter)
     if mode == REVIEW:
@@ -1265,6 +1268,70 @@ def mask_to_polygons(mask, bounds):
     return sorted(pieces, key=lambda piece: piece.area, reverse=True)
 
 
+# A split needs a narrow neck: each part's widest point must stand at least
+# SPLIT_DEPTH of the mask's widest point above the neck, and be at least
+# SPLIT_MIN_SIZE of it, so bumps and chamber lobes on one shell are not cut off.
+SPLIT_DEPTH = 0.12
+SPLIT_MIN_SIZE = 0.3
+
+
+def split_mask(polygon):
+    """Pieces of a mask that covers touching specimens, cut along the narrow necks
+    between them (a distance-transform watershed, like ImageJ's Watershed).
+    Returns the pieces, largest first, or [] when there is no clear neck."""
+    from scipy import ndimage
+    from skimage.morphology import h_maxima
+    from skimage.segmentation import watershed
+
+    x0, y0, x1, y1 = polygon.bounds
+    bounds = (int(math.floor(x0)) - 2, int(math.floor(y0)) - 2, int(math.ceil(x1)) + 2, int(math.ceil(y1)) + 2)
+    mask = rasterize(polygon, bounds)
+    distance = ndimage.distance_transform_edt(mask)
+    widest = distance.max()
+    if widest < 3:
+        return []
+    peaks, count = ndimage.label(h_maxima(distance, SPLIT_DEPTH * widest))
+    heights = ndimage.maximum(distance, peaks, range(1, count + 1))
+    keep = [label for label, height in zip(range(1, count + 1), heights) if height >= SPLIT_MIN_SIZE * widest]
+    if len(keep) < 2:
+        return []
+    markers = np.where(np.isin(peaks, keep), peaks, 0)
+    labels = watershed(-distance, markers, mask=mask, watershed_line=True)
+    pieces = []
+    for label in keep:
+        parts = mask_to_polygons(labels == label, bounds)
+        if parts:
+            pieces.append(parts[0])
+    pieces.sort(key=lambda piece: piece.area, reverse=True)
+    pieces = [piece for piece in pieces if piece.area >= MIN_PIECE_FRACTION * polygon.area]
+    return pieces if len(pieces) > 1 else []
+
+
+def split_click(session, x, y, scale_um=None, pixels_per_meter=None):
+    """Split the clicked mask into the touching specimens it covers."""
+    index = mask_at(session, x, y)
+    if index is None:
+        raise gr.Error("Click inside the mask you want to split.")
+    polygons = session["polygons"]
+    pieces = split_mask(polygons[index])
+    if not pieces:
+        raise gr.Error(f"No narrow neck found in specimen {index + 1}, so it was not split. To cut it by hand, "
+                       f"use \"{FIX}\" and paint a red line where it should be cut.")
+    remember(session)
+    carry_tag(session, [polygons[index]], pieces)
+    polygons[index] = pieces[0]
+    polygons.extend(pieces[1:])
+    count_edit(session, "split", 1)
+    count_edit(session, "split_off", len(pieces) - 1)
+    session["selected"] = None
+    new = [str(number) for number in range(len(polygons) - len(pieces) + 2, len(polygons) + 1)]
+    others = new[0] if len(new) == 1 else ", ".join(new[:-1]) + " and " + new[-1]
+    status = (f"Split specimen {index + 1} into {len(pieces)}; the new piece{'s are' if len(new) > 1 else ' is'} "
+              f"specimen {others}. {len(polygons)} specimens in the current review. "
+              "If the cut is wrong, click Undo last edit.")
+    return session, review_image(session), None, status, measurement_table(session, scale_um, pixels_per_meter)
+
+
 def fix_background(session, polygon, bounds):
     """The image window shown in the mask editor, with the mask outlined."""
     x0, y0, x1, y1 = bounds
@@ -1594,7 +1661,7 @@ def build_app():
                     example_picker = gr.Examples(
                         [[str(EXAMPLES_DIR / name)] for name in examples], [example_image],
                         label="Or try an example (click a picture)", examples_per_page=len(examples))
-                mode = gr.Radio([REVIEW, ZOOM, ADD, BOX, REMOVE, MERGE, FIX, TAG, CALIBRATE], value=REVIEW, label="Review tool")
+                mode = gr.Radio([REVIEW, ZOOM, ADD, BOX, REMOVE, MERGE, SPLIT, FIX, TAG, CALIBRATE], value=REVIEW, label="Review tool")
                 with gr.Accordion("Classes", open=False) as classes_box:
                     tag_class = gr.Radio(DEFAULT_CLASSES, value=DEFAULT_CLASSES[0], label="Class to tag with",
                                          info=f"Choose \"{TAG}\", then click masks. Click a tagged mask "
