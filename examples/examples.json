@@ -8,5 +8,10 @@
     "title": "Planktic and benthic foraminifera, example 2",
     "scale_bar_px": [[1728.5, 100], [1861.5, 100]],
     "scale_bar_um": 200
+  },
+  "forams_example_3.jpg": {
+    "title": "Benthic foraminifera, example 3 (segmented live, no stored masks)",
+    "scale_bar_px": [[81.5, 1382.5], [257.5, 1382.5]],
+    "scale_bar_um": 100
   }
 }

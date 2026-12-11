@@ -1410,6 +1410,38 @@ def predict_with_box_prompts(
     return polygons, prediction, np.asarray(boxes, dtype=np.float32).reshape(-1, 4)
 
 
+def touches_edge(polygons, image_shape, margin=2):
+    """Flag polygons that reach the image border, whose outlines are cut off.
+
+    A specimen cut by the edge of the image is only partly visible, so its
+    size and shape measurements are wrong. This is the equivalent of ImageJ's
+    "exclude on edges".
+
+    Parameters
+    ----------
+    polygons : list of shapely.Polygon
+        Specimen outlines in pixel coordinates (x to the right, y down).
+    image_shape : tuple
+        Shape of the image, ``(height, width, ...)``.
+    margin : float, optional
+        A polygon within this many pixels of the border counts as touching
+        it (default 2), because outlines can stop a pixel or two short of
+        the edge even when the specimen continues out of the frame.
+
+    Returns
+    -------
+    list of bool
+        ``True`` for each polygon that touches the border.
+    """
+    height, width = image_shape[:2]
+    flags = []
+    for polygon in polygons:
+        x0, y0, x1, y1 = polygon.bounds
+        flags.append(bool(x0 <= margin or y0 <= margin or x1 >= width - 1 - margin
+                          or y1 >= height - 1 - margin))
+    return flags
+
+
 def remove_nested_polygons(polygons, boxes=None, *, inside_fraction=0.95, max_cover=0.5):
     """Drop small masks that lie almost entirely inside a larger mask.
 
