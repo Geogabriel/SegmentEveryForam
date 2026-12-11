@@ -450,8 +450,16 @@ def segment(path, previous, polygons=None, points=(), scale_um=None):
         # seconds is what the user waited (including any ZeroGPU queue);
         # gpu_timing is the work inside the GPU step.
         segmentation["gpu_timing"] = gpu_timing[0]
+    points = [tuple(point) for point in points]
+    scale_bar_source = "example" if points else None
+    scale_bars = sef.find_scale_bars(image)
+    if not points and scale_bars:
+        # A printed scale bar was found: mark it, so only its length is left to enter.
+        points = [tuple(point) for point in scale_bars[0]["points"]]
+        scale_bar_source = "detected"
     session = {"image": image, "name": path.name, "polygons": list(polygons),
-               "points": [tuple(point) for point in points], "history": [], "selected": None,
+               "points": points, "history": [], "selected": None, "scale_bars": scale_bars,
+               "scale_bar_source": scale_bar_source,
                "directory": None, "initial": list(polygons), "size_filters": [], "detection": detection,
                # Keep the classes from the previous image, so a sample series uses one list.
                "classes": list(class_list(previous)) if previous else list(DEFAULT_CLASSES),
@@ -469,6 +477,9 @@ def segment(path, previous, polygons=None, points=(), scale_um=None):
         found_text += (f". {len(edge)} specimen{'s touch' if len(edge) != 1 else ' touches'} the image edge "
                        f"({numbers_text(edge)}); their outlines are cut off, so consider "
                        "Remove specimens on the image edge")
+    if scale_bar_source == "detected":
+        found_text += (f". Found the printed scale bar ({math.dist(*points):.0f} pixels long) and marked it; "
+                       "enter its length in Printed scale-bar length (µm), or mark it yourself if this is not it")
     if scale_um:
         status = (f"{found_text}. The {scale_um:g} µm scale bar is already marked, "
                   "so the table is in millimetres. Click a mask to find it in the table, "
@@ -825,17 +836,27 @@ def edit(session, mode, scale_um=None, pixels_per_meter=None, event: gr.SelectDa
             session, hits[-1] if hits else None, scale_um, pixels_per_meter)
         return session, preview, gr.skip(), status, table
     if mode == CALIBRATE:
+        import segmenteveryforam as sef
+
+        if "scale_bars" not in session:
+            session["scale_bars"] = sef.find_scale_bars(session["image"])
+        clicked = (x, y)
+        # A click near the end of a printed scale bar lands exactly on its tip.
+        x, y = sef.snap_to_scale_bar(session["scale_bars"], x, y)
+        snapped = (x, y) != clicked
+        session["scale_bar_source"] = "clicked, snapped to the bar end" if snapped else "clicked"
         points = session["points"]
         if len(points) != 1:
             remember(session)
             session["points"] = [(x, y)]
-            status = "Click the other end of the scale bar."
+            status = ("Snapped to the end of the scale bar. " if snapped else "") + "Click the other end of the scale bar."
         elif (x, y) == points[0]:
             raise gr.Error("Choose a different point for the other end of the scale bar.")
         else:
             remember(session)
             points.append((x, y))
-            status = (f"Scale bar spans {math.dist(*points):.1f} pixels. "
+            status = (("Snapped to the end of the scale bar. " if snapped else "")
+                      + f"Scale bar spans {math.dist(*points):.1f} pixels. "
                       "Enter its printed length in Printed scale-bar length (µm).")
             check_scale_length(session, scale_um)
     else:
@@ -1131,7 +1152,7 @@ def start_fix(session, x, y, scale_um=None, pixels_per_meter=None):
     session["selected"] = index
     session["fixing"] = {"index": index, "mask": polygon.wkb, "bounds": fix_crop_bounds(session, polygon)}
     session["fix_opened"] = True
-    status = (f"Specimen {index + 1} is open in the mask editor below the table. Paint green to add to the "
+    status = (f"Specimen {index + 1} is open in the Fix a mask tab. Paint green to add to the "
               "mask and red to cut it away, then click Apply mask edits.")
     return session, review_image(session), gr.skip(), status, measurement_table(session, scale_um, pixels_per_meter)
 
@@ -1140,12 +1161,13 @@ def fix_editor(session):
     """Show the mask editor when a mask was just opened, hide it when none is open."""
     fixing = session.get("fixing") if session else None
     if not fixing:
-        return gr.update(visible=False), gr.skip()
+        return gr.update(visible=False), gr.skip(), gr.skip()
     if not session.pop("fix_opened", False):
-        return gr.skip(), gr.skip()
+        return gr.skip(), gr.skip(), gr.skip()
     polygon = session["polygons"][fixing["index"]]
     background = fix_background(session, polygon, fixing["bounds"])
-    return gr.update(visible=True), {"background": background, "layers": [], "composite": None}
+    return (gr.update(visible=True), {"background": background, "layers": [], "composite": None},
+            gr.Tabs(selected="fix"))
 
 
 def paint_masks(layers, shape):
@@ -1204,13 +1226,13 @@ def apply_fix(session, editor, scale_um=None, pixels_per_meter=None):
                        f"{', '.join(numbers[:-1])} and {numbers[-1]}.")
     status += f" {len(polygons)} specimens in the current review."
     return (session, review_image(session), None, status, measurement_table(session, scale_um, pixels_per_meter),
-            gr.update(visible=False))
+            gr.update(visible=False), gr.Tabs(selected="review"))
 
 
 def close_fix(session):
     if session:
         session["fixing"] = None
-    return session, gr.update(visible=False)
+    return session, gr.update(visible=False), gr.Tabs(selected="review")
 
 
 def positive(value, label):
@@ -1231,7 +1253,8 @@ def export(session, sample, species, depth, age, scale_um, pixels_per_meter, cro
         pixels_per_meter = bar_px / (scale_um * 1e-6)
         scale_note = f"Scale bar: {bar_px:.1f} px = {scale_um:g} µm. "
         calibration = {"method": "scale bar", "scale_bar_endpoints_px": [list(point) for point in session["points"]],
-                       "scale_bar_length_px": round(bar_px, 2), "scale_bar_length_um": scale_um}
+                       "scale_bar_length_px": round(bar_px, 2), "scale_bar_length_um": scale_um,
+                       "scale_bar_marked": session.get("scale_bar_source") or "clicked"}
     else:
         scale_note = "Using the known calibration. "
         calibration = {"method": "known calibration"}
@@ -1453,14 +1476,27 @@ def build_app():
                         filter_high = gr.Number(label="To", value=None)
                     filter_button = gr.Button("Remove specimens outside the range")
             with gr.Column(scale=3):
-                with gr.Tabs():
-                    with gr.Tab("Review masks"):
+                with gr.Tabs(selected="review") as view_tabs:
+                    with gr.Tab("Review masks", id="review"):
                         preview = gr.Image(label="Specimen masks", interactive=False, height=625, format="png",
                                            elem_id="review-image")
-                    with gr.Tab("Compare with original") as compare_tab:
+                    with gr.Tab("Compare with original", id="compare") as compare_tab:
                         slider = gr.ImageSlider(label="Drag the handle: original photo on the left, masks "
                                                       "on the right", type="pil", format="jpeg", max_height=625,
                                                 interactive=False)
+                    # Opens when a mask is clicked with "Fix a mask"; Apply or Cancel return to Review masks.
+                    with gr.Tab("Fix a mask", id="fix", visible=False) as fix_box:
+                        gr.Markdown("Paint green to add to the mask, red to cut it away. The eraser removes "
+                                    "paint. A cut that splits the mask makes each piece its own specimen.")
+                        fix_canvas = gr.ImageEditor(
+                            label="Fix the mask", type="numpy", image_mode="RGBA", sources=(), transforms=(),
+                            layers=False, height=625, format="png",
+                            brush=gr.Brush(default_size=12, colors=[ADD_PAINT, CUT_PAINT],
+                                           default_color=ADD_PAINT, color_mode="fixed"),
+                            eraser=gr.Eraser(default_size=12))
+                        with gr.Row():
+                            apply_fix_button = gr.Button("Apply mask edits", variant="primary")
+                            cancel_fix_button = gr.Button("Cancel")
                 legend = gr.HTML("")
                 status = gr.Textbox(label="Status", interactive=False)
                 table = gr.Dataframe(label="Measurements", interactive=False, max_height=400)
@@ -1470,19 +1506,6 @@ def build_app():
                     histogram_choice = gr.Dropdown(list(HISTOGRAM_CHOICES), value="Max Feret diameter",
                                                    label="Size distribution", scale=1)
                     histogram = gr.Plot(show_label=False, scale=2)
-                with gr.Group(visible=False) as fix_box:
-                    gr.Markdown("**Mask editor.** Paint green to add to the mask, red to cut it away. "
-                                "The eraser removes paint. A cut that splits the mask makes each "
-                                "piece its own specimen.")
-                    fix_canvas = gr.ImageEditor(
-                        label="Fix the mask", type="numpy", image_mode="RGBA", sources=(), transforms=(),
-                        layers=False, height=500, format="png",
-                        brush=gr.Brush(default_size=12, colors=[ADD_PAINT, CUT_PAINT],
-                                       default_color=ADD_PAINT, color_mode="fixed"),
-                        eraser=gr.Eraser(default_size=12))
-                    with gr.Row():
-                        apply_fix_button = gr.Button("Apply mask edits", variant="primary")
-                        cancel_fix_button = gr.Button("Cancel")
         with gr.Row():
             sample = gr.Textbox(label="Sample ID")
             species = gr.Textbox(label="Species")
@@ -1492,21 +1515,22 @@ def build_app():
         save = gr.Button("Export", variant="primary")
         download = gr.File(label="Results", interactive=False, file_count="multiple")
         run.click(segment, [upload, session], [session, preview, sample, scale, known, download, status, table],
-                  concurrency_id="workflow").then(fix_editor, [session], [fix_box, fix_canvas])
+                  concurrency_id="workflow").then(fix_editor, [session], [fix_box, fix_canvas, view_tabs])
         if examples:
             example_picker.load_input_event.then(
                 lambda path: path, [example_image], [upload]).then(
                 run_example, [example_image, session],
                 [session, preview, sample, scale, known, download, status, table], concurrency_id="workflow").then(
-                fix_editor, [session], [fix_box, fix_canvas])
+                fix_editor, [session], [fix_box, fix_canvas, view_tabs])
         preview.select(edit, [session, mode, scale, known, tag_class], [session, preview, download, status, table],
-                       concurrency_id="workflow").then(fix_editor, [session], [fix_box, fix_canvas])
+                       concurrency_id="workflow").then(fix_editor, [session], [fix_box, fix_canvas, view_tabs])
         undo_button.click(undo, [session, scale, known], [session, preview, download, status, table],
-                          concurrency_id="workflow").then(fix_editor, [session], [fix_box, fix_canvas])
+                          concurrency_id="workflow").then(fix_editor, [session], [fix_box, fix_canvas, view_tabs])
         apply_fix_button.click(apply_fix, [session, fix_canvas, scale, known],
-                               [session, preview, download, status, table, fix_box], concurrency_id="workflow")
-        cancel_fix_button.click(close_fix, [session], [session, fix_box])
-        mode.change(close_fix, [session], [session, fix_box])
+                               [session, preview, download, status, table, fix_box, view_tabs],
+                               concurrency_id="workflow")
+        cancel_fix_button.click(close_fix, [session], [session, fix_box, view_tabs])
+        mode.change(close_fix, [session], [session, fix_box, view_tabs])
         table.select(select_row, [session, scale, known], [session, preview, status, table],
                      concurrency_id="workflow")
         for number in (scale, known):

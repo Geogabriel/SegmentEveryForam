@@ -441,10 +441,11 @@ class TestMaskEditor(unittest.TestCase):
         self.at = lambda y_from, y_to, x_from, x_to: (slice(y_from - y0, y_to - y0), slice(x_from - x0, x_to - x0))
 
     def test_editor_opens_with_an_enlarged_picture_once(self):
-        box, value = web_app.fix_editor(self.session)
+        box, value, tabs = web_app.fix_editor(self.session)
         self.assertTrue(box['visible'])
+        self.assertEqual(tabs.selected, 'fix')  # the Fix a mask tab opens
         self.assertEqual(max(value['background'].shape[:2]), web_app.EDITOR_SIZE)
-        box, value = web_app.fix_editor(self.session)  # already open: leave the paint alone
+        box, value, _ = web_app.fix_editor(self.session)  # already open: leave the paint alone
         self.assertNotIn('visible', box if isinstance(box, dict) else {})
         self.assertNotIn('background', value)
 
@@ -500,10 +501,11 @@ class TestMaskEditor(unittest.TestCase):
     def test_other_tools_and_cancel_close_the_editor(self):
         web_app.edit(self.session, web_app.REVIEW, None, None, click(5, 5))
         self.assertIsNone(self.session['fixing'])
-        box, _ = web_app.fix_editor(self.session)
+        box, _, _ = web_app.fix_editor(self.session)
         self.assertFalse(box['visible'])
-        session, box = web_app.close_fix(self.session)
+        session, box, tabs = web_app.close_fix(self.session)
         self.assertFalse(box['visible'])
+        self.assertEqual(tabs.selected, 'review')
 
 
 class TestSizeAnalysis(unittest.TestCase):
@@ -798,3 +800,76 @@ def test_benthic_example_is_listed_with_its_scale_bar_and_no_stored_masks():
     assert not (web_app.EXAMPLES_DIR / 'forams_example_3.geojson').exists()
     (x0, _), (x1, _) = info['scale_bar_px']
     assert (x1 - x0, info['scale_bar_um']) == (176, 100)
+
+
+class TestScaleBar(unittest.TestCase):
+
+    def test_detects_printed_bars_in_the_examples(self):
+        import segmenteveryforam as sef
+        from PIL import Image
+        for name, info in web_app.example_info().items():
+            image = np.asarray(Image.open(web_app.EXAMPLES_DIR / name).convert('RGB'))
+            bars = sef.find_scale_bars(image)
+            self.assertTrue(bars, name)
+            (fx0, fy0), (fx1, _) = bars[0]['points']
+            (kx0, ky0), (kx1, _) = info['scale_bar_px']
+            self.assertLess(abs(fx0 - kx0), 1.5, name)
+            self.assertLess(abs(fx1 - kx1), 1.5, name)
+            self.assertLess(abs(fy0 - ky0), 2.5, name)
+
+    def test_no_bar_in_a_blank_or_noisy_image(self):
+        import segmenteveryforam as sef
+        rng = np.random.default_rng(0)
+        self.assertEqual(sef.find_scale_bars(np.zeros((300, 400, 3), np.uint8)), [])
+        self.assertEqual(sef.find_scale_bars(rng.integers(0, 255, (300, 400, 3), dtype=np.uint8)), [])
+
+    def test_drawn_bar_with_ticks_and_snapping(self):
+        import segmenteveryforam as sef
+        image = np.full((300, 400, 3), 15, np.uint8)
+        image[200:203, 100:301] = 255          # 3 px thick bar
+        image[194:209, 100:102] = 255          # end ticks
+        image[194:209, 299:301] = 255
+        image[180:190, 180:220] = 255          # "label" above the bar
+        bars = sef.find_scale_bars(image)
+        (x0, y0), (x1, y1) = bars[0]['points']
+        self.assertEqual((x0, x1, y0), (100.5, 299.5, 201.0))
+        self.assertEqual(sef.snap_to_scale_bar(bars, 108, 195), (100.5, 201.0))
+        self.assertEqual(sef.snap_to_scale_bar(bars, 50, 50), (50, 50))  # too far: left as clicked
+        # dark bar on a light background
+        light = 255 - image
+        (x0, _), (x1, _) = sef.find_scale_bars(light)[0]['points']
+        self.assertEqual((x0, x1), (100.5, 299.5))
+
+    def test_calibration_clicks_snap_to_the_bar(self):
+        image = np.full((300, 400, 3), 15, np.uint8)
+        image[200:203, 100:301] = 255
+        session = new_session([shapely.box(20, 20, 60, 60)])
+        session['image'] = image
+        web_app.edit(session, web_app.CALIBRATE, None, None, click(104, 196))
+        result = web_app.edit(session, web_app.CALIBRATE, None, None, click(296, 207))
+        self.assertEqual(session['points'], [(100.0, 201.0), (300.0, 201.0)])
+        self.assertIn('Snapped', result[3])
+        self.assertIn('200.0 pixels', result[3])
+        self.assertEqual(session['scale_bar_source'], 'clicked, snapped to the bar end')
+
+
+def test_segmentation_marks_a_printed_scale_bar():
+    import tempfile
+    from pathlib import Path
+    from PIL import Image
+    image = np.full((300, 400, 3), 15, np.uint8)
+    image[250:253, 100:301] = 255
+    original = web_app.detect_specimens
+    web_app.detect_specimens = lambda img: ([shapely.box(20, 20, 60, 60)], np.zeros(img.shape[:2], np.uint8),
+                                            np.zeros((1, 4), np.float32), {})
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'tray.png'
+            Image.fromarray(image).save(path)
+            session, _, _, _, _, _, status, _ = web_app.segment(str(path), None)
+    finally:
+        web_app.detect_specimens = original
+    assert session['points'] == [(100.0, 251.0), (300.0, 251.0)]
+    assert session['scale_bar_source'] == 'detected'
+    assert 'Found the printed scale bar (200 pixels long)' in status
+    web_app.clear_session(session)
