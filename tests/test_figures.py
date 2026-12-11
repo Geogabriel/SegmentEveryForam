@@ -92,3 +92,19 @@ def test_summary_grouped_by_one_column_keeps_plain_values():
     summary = sef.summarize_foram_morphometrics(data, group_by=['sample_id'])
     assert list(summary['sample_id']) == ['a', 'b']
     assert list(summary['n_specimens']) == [2, 1]
+
+
+def test_perimeter_ignores_pixel_steps():
+    import numpy as np
+    from rasterio.features import shapes
+    from shapely.geometry import shape
+    from skimage import draw
+    from segmenteveryforam.interactions import measure_perimeter
+    mask = np.zeros((260, 260), np.uint8)
+    rows, cols = draw.disk((130, 130), 100, shape=mask.shape)
+    mask[rows, cols] = 1
+    outline = max((shape(g) for g, v in shapes(mask, mask=mask.astype(bool))), key=lambda p: p.area)
+    assert outline.length > 1.2 * 2 * np.pi * 100  # the raw stair-step outline is far too long
+    circularity = 4 * np.pi * outline.area / measure_perimeter(outline) ** 2
+    assert abs(circularity - 1) < 0.01
+    assert measure_perimeter(outline, sigma=0) == outline.length

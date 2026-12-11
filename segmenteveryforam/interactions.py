@@ -154,6 +154,10 @@ class Grain(object):
             for k, v in measure_feret(poly).items():
                 if k in feret_props:
                     data[k] = v
+            # The pixel-count perimeter of regionprops has the same stair-step
+            # excess as a traced outline, so use the smoothed outline here too.
+            if 'perimeter' in self.region_props and len(data):
+                data['perimeter'] = measure_perimeter(poly)
         # New method, formatted to match output of old method
         else:
             data = {}
@@ -164,7 +168,7 @@ class Grain(object):
             if 'centroid' in props:
                 data['centroid-0'], data['centroid-1'] = poly_metrics['centroid']
             if 'perimeter' in props:
-                data['perimeter'] = poly.length
+                data['perimeter'] = measure_perimeter(poly)
             # Orientation and major/minor axes of best-fit ellipse
             for k, v in measure_ellipse(poly_metrics).items():
                 if k in props:
@@ -2036,6 +2040,54 @@ def measure_color(image: np.ndarray, polygon: shapely.Polygon) -> dict:
         'min_intensity-2': b.min(),
         'mean_intensity-2': b.mean()
     }
+
+
+PERIMETER_SMOOTHING_PX = 2.0
+
+
+def measure_perimeter(polygon: shapely.Polygon, sigma: float = PERIMETER_SMOOTHING_PX) -> float:
+    '''
+    Perimeter of a polygon traced from pixels, without the pixel steps.
+
+    Outlines traced from a mask zig-zag along pixel edges, which makes their
+    length too long: by about 5% for marching-squares contours and about 25%
+    for outlines that follow pixel edges, so circularity (4 pi A / P^2) comes
+    out 10-35% too low. The outline is resampled every pixel and smoothed with
+    a Gaussian of ``sigma`` pixels along its length before measuring. On
+    rasterized circles and ellipses (radii 20-150 px) this gives circularity
+    within 1% of the true value; features much larger than ``sigma``, such as
+    chambers and apertures, are kept.
+
+    Parameters
+    ----------
+    polygon : shapely.Polygon
+        Outline in pixel coordinates.
+    sigma : float, optional
+        Smoothing width in pixels (default 2). Use 0 for the raw length.
+
+    Returns
+    -------
+    float
+        Perimeter of the exterior in pixels.
+    '''
+    coords = np.asarray(polygon.exterior.coords, dtype=float)
+    steps = np.hypot(*np.diff(coords, axis=0).T)
+    length = steps.sum()
+    if sigma <= 0 or length < 8 * sigma:
+        return float(length)
+    # Resample the closed outline at about one point per pixel.
+    distance = np.concatenate([[0.0], np.cumsum(steps)])
+    count = max(int(round(length)), 16)
+    samples = np.linspace(0, length, count, endpoint=False)
+    points = np.stack([np.interp(samples, distance, coords[:, i]) for i in (0, 1)], axis=1)
+    reach = int(np.ceil(3 * sigma))
+    offsets = np.arange(-reach, reach + 1)
+    weights = np.exp(-offsets ** 2 / (2 * sigma ** 2))
+    weights /= weights.sum()
+    wrapped = np.concatenate([points[-reach:], points, points[:reach]])
+    smoothed = np.stack([np.convolve(wrapped[:, i], weights, mode='valid') for i in (0, 1)], axis=1)
+    closed = np.vstack([smoothed, smoothed[:1]])
+    return float(np.hypot(*np.diff(closed, axis=0).T).sum())
 
 
 def measure_polygon(polygon: shapely.Polygon) -> dict:

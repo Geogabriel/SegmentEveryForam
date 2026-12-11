@@ -174,7 +174,7 @@ class TestGrainObject(unittest.TestCase):
             # Area
             self.assertEqual(data['area'], poly.area)
             # Perimeter
-            self.assertEqual(data['perimeter'], poly.length)
+            self.assertEqual(data['perimeter'], sfi.measure_perimeter(poly))
             # Orientation
             angle = azimuth(poly.oriented_envelope)
             self.assertEqual(data['orientation'], angle)

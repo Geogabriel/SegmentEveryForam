@@ -24,6 +24,18 @@ point, see the
 - A third example, a benthic sample with a printed 100 µm scale bar, without
   stored masks, so clicking it runs the real segmentation.
 
+### Fixed
+
+- Perimeter, and with it circularity and the perimeter-to-area ratio, was
+  overestimated because outlines traced from pixels zig-zag along pixel
+  edges: circularity came out about 10% too low for marching-squares outlines
+  and about 35% too low for outlines that follow pixel edges (such as the
+  stored example masks). The perimeter is now measured on the outline
+  resampled every pixel and smoothed with a 2-pixel Gaussian
+  (`measure_perimeter`), which recovers the circularity of rasterized circles
+  and ellipses within 1%. Measurements exported before this change have
+  circularity values that are too low.
+
 ## [0.4.0] - 2026-12-10
 
 ### Added
