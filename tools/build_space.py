@@ -81,8 +81,8 @@ figures and a processing log.
   [doi:10.5281/zenodo.24554300](https://doi.org/10.5281/zenodo.24554300)
 
 This Space runs on ZeroGPU: each visitor gets a daily allowance of GPU time,
-which is larger when signed in to Hugging Face. The examples open from stored
-masks and use no GPU time.
+which is larger when signed in to Hugging Face. Examples 1 and 2 open from
+stored masks and use no GPU time; example 3 runs the full segmentation.
 
 SegmentEveryForam is adapted from
 [Segmenteverygrain](https://github.com/zsylvester/segmenteverygrain)

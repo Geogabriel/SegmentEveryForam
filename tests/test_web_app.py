@@ -753,3 +753,48 @@ def test_summary_uses_the_calibration_of_the_table_on_screen():
     summary, _, _, _ = web_app.analysis(session, None, 5e6, None)  # stale, 10x off
     rows = {row[0]: row[1:] for row in summary.value['data']}
     assert abs(rows['Max Feret (mm)'][0] - 102 / 500) < 1e-3
+
+
+class TestImageEdge(unittest.TestCase):
+
+    def setUp(self):
+        # 200 x 200 image: one specimen inside, one cut by the left edge, one 1 px from the bottom.
+        self.session = new_session([shapely.box(50, 50, 90, 90), shapely.box(0, 100, 30, 140),
+                                    shapely.box(120, 150, 160, 198)])
+
+    def test_touches_edge(self):
+        import segmenteveryforam as sef
+        self.assertEqual(sef.touches_edge(self.session['polygons'], (200, 200, 3)), [False, True, True])
+        self.assertEqual(sef.touches_edge(self.session['polygons'], (200, 200), margin=0), [False, True, False])
+
+    def test_table_marks_edge_specimens_and_button_removes_them(self):
+        table = web_app.measurement_table(self.session).value
+        edge = [row[table['headers'].index('Edge')] for row in table['data']]
+        self.assertEqual(edge, ['', 'yes', 'yes'])
+        session, _, _, status, _ = web_app.remove_edge(self.session)
+        self.assertEqual(len(session['polygons']), 1)
+        self.assertIn('Removed 2 specimens touching the image edge (2, 3)', status)
+        self.assertEqual(session['size_filters'][-1], {'filter': 'image_edge', 'margin_px': 2, 'removed': 2})
+        self.assertNotIn('Edge', web_app.measurement_table(session).value['headers'])
+        _, _, _, status, _ = web_app.remove_edge(session)
+        self.assertIn('No specimens touch', status)
+        web_app.undo(session)
+        self.assertEqual(len(session['polygons']), 3)
+
+    def test_export_has_touches_edge_column(self):
+        import io
+        import zipfile
+        import pandas as pd
+        _, files, _ = web_app.export(self.session, 'S1', '', None, None, None, 500e3, True)
+        with zipfile.ZipFile(files[0]) as archive:
+            data = pd.read_csv(io.BytesIO(archive.read('foram_data.csv')))
+        self.assertEqual(list(data['touches_edge']), [False, True, True])
+        web_app.clear_session(self.session)
+
+
+def test_benthic_example_is_listed_with_its_scale_bar_and_no_stored_masks():
+    info = web_app.example_info()['forams_example_3.jpg']
+    assert (web_app.EXAMPLES_DIR / 'forams_example_3.jpg').exists()
+    assert not (web_app.EXAMPLES_DIR / 'forams_example_3.geojson').exists()
+    (x0, _), (x1, _) = info['scale_bar_px']
+    assert (x1 - x0, info['scale_bar_um']) == (176, 100)

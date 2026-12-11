@@ -10,6 +10,20 @@ SegmentEveryForam was created from
 point, see the
 [Segmenteverygrain changelog](https://github.com/zsylvester/segmenteverygrain/blob/main/CHANGELOG.md).
 
+## [Unreleased]
+
+### Added
+
+- `touches_edge(polygons, image_shape, margin=2)` flags specimens cut off by
+  the image border, whose measurements are incomplete (like ImageJ's "exclude
+  on edges").
+- In the browser prototype, **Remove specimens on the image edge** removes
+  them (undoable, logged in `review.size_filters`); the status after
+  segmentation says how many touch the edge, and the table marks them in an
+  **Edge** column. Exports always include a `touches_edge` column.
+- A third example, a benthic sample with a printed 100 µm scale bar, without
+  stored masks, so clicking it runs the real segmentation.
+
 ## [0.4.0] - 2026-12-10
 
 ### Added
@@ -346,6 +360,7 @@ First release of SegmentEveryForam.
 - The Segmenteverygrain JOSS paper sources (`paper/`) and the workflow that
   built them. The paper is cited in the README and `CITATION.cff`.
 
+[Unreleased]: https://github.com/Geogabriel/SegmentEveryForam/compare/v0.4.0...HEAD
 [0.4.0]: https://github.com/Geogabriel/SegmentEveryForam/releases/tag/v0.4.0
 [0.3.1]: https://github.com/Geogabriel/SegmentEveryForam/releases/tag/v0.3.1
 [0.3.0]: https://github.com/Geogabriel/SegmentEveryForam/releases/tag/v0.3.0

@@ -28,7 +28,7 @@ Hugging Face sets `SPACE_ID` in a Space. When it is set, the app:
 Elsewhere (Colab, a local computer) nothing changes: without the `spaces`
 package the GPU marker leaves the functions as they are.
 
-The examples open from stored masks, so they use no GPU time.
+Examples 1 and 2 open from stored masks, so they use no GPU time; example 3 runs the full segmentation (about 6 s of GPU time) to show the real workflow.
 
 ## Requirements
 

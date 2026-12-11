@@ -365,6 +365,9 @@ def measurement_table(session, scale_um=None, pixels_per_meter=None):
     tags = current_tags(session)
     if any(tags):
         table["Class"] = [name or "" for name in tags]
+    edge = set(edge_specimens(session))
+    if edge:
+        table["Edge"] = ["yes" if index in edge else "" for index in range(len(data))]
     formats = {}
     for (column, _, kind), heading in zip(TABLE_COLUMNS, headings[1:]):
         if kind == "ratio":
@@ -461,6 +464,11 @@ def segment(path, previous, polygons=None, points=(), scale_um=None):
     if nested:
         found_text += (f" (and dropped {len(nested)} small mask{'s' if len(nested) != 1 else ''} "
                        "lying inside larger ones)")
+    edge = edge_specimens(session)
+    if edge:
+        found_text += (f". {len(edge)} specimen{'s touch' if len(edge) != 1 else ' touches'} the image edge "
+                       f"({numbers_text(edge)}); their outlines are cut off, so consider "
+                       "Remove specimens on the image edge")
     if scale_um:
         status = (f"{found_text}. The {scale_um:g} µm scale bar is already marked, "
                   "so the table is in millimetres. Click a mask to find it in the table, "
@@ -517,6 +525,37 @@ def undo(session, scale_um=None, pixels_per_meter=None):
 
 def equivalent_diameter_um(polygon, pixels_per_meter):
     return 2 * math.sqrt(polygon.area / math.pi) / pixels_per_meter * 1e6
+
+
+EDGE_MARGIN_PX = 2
+
+
+def edge_specimens(session):
+    """Indexes of the specimens that touch the image border."""
+    import segmenteveryforam as sef
+
+    if not session or not session["polygons"]:
+        return []
+    flags = sef.touches_edge(session["polygons"], session["image"].shape, EDGE_MARGIN_PX)
+    return [index for index, flag in enumerate(flags) if flag]
+
+
+def remove_edge(session, scale_um=None, pixels_per_meter=None):
+    """Remove specimens cut off by the image border (undoable, recorded in the processing log)."""
+    if not session or not session["polygons"]:
+        raise gr.Error("Segment an image first.")
+    edge = set(edge_specimens(session))
+    if not edge:
+        return (session, gr.skip(), gr.skip(), "No specimens touch the image edge.",
+                measurement_table(session, scale_um, pixels_per_meter))
+    numbers = numbers_text(edge)
+    remember(session)
+    session["polygons"] = [polygon for index, polygon in enumerate(session["polygons"]) if index not in edge]
+    session.setdefault("size_filters", []).append(
+        {"filter": "image_edge", "margin_px": EDGE_MARGIN_PX, "removed": len(edge)})
+    status = (f"Removed {len(edge)} specimen{'s' if len(edge) != 1 else ''} touching the image edge "
+              f"({numbers}); {len(session['polygons'])} remain. Undo last edit brings them back.")
+    return session, review_image(session), None, status, measurement_table(session, scale_um, pixels_per_meter)
 
 
 def remove_small(session, min_um, scale_um=None, pixels_per_meter=None):
@@ -1215,6 +1254,9 @@ def export(session, sample, species, depth, age, scale_um, pixels_per_meter, cro
     tags = current_tags(session)
     if any(tags):
         data.insert(data.columns.get_loc("foram_id") + 1, "class", [name or "" for name in tags])
+    # Specimens cut off by the image border have incomplete outlines; flag them
+    # so they can be filtered out later even if they were kept.
+    data["touches_edge"] = sef.touches_edge(session["polygons"], session["image"].shape, EDGE_MARGIN_PX)
     if not session["directory"]:
         session["directory"] = mkdtemp(prefix="sef-web-")
     directory = Path(session["directory"])
@@ -1402,6 +1444,7 @@ def build_app():
                 with gr.Row():
                     min_size = gr.Number(label="Minimum size (µm, equivalent diameter)", value=None, scale=2)
                     remove_small_button = gr.Button("Remove smaller specimens", scale=1)
+                remove_edge_button = gr.Button("Remove specimens on the image edge")
                 with gr.Accordion("Filter by measurement", open=False):
                     filter_choice = gr.Dropdown(list(FILTER_CHOICES), value=None, label="Measurement",
                                                 info="Specimens outside the range are outlined in red before removal.")
@@ -1475,6 +1518,8 @@ def build_app():
                 [summary, histogram, summary_group, legend], concurrency_id="workflow", show_progress="hidden")
         remove_small_button.click(remove_small, [session, min_size, scale, known],
                                   [session, preview, download, status, table], concurrency_id="workflow")
+        remove_edge_button.click(remove_edge, [session, scale, known], [session, preview, download, status, table],
+                                 concurrency_id="workflow")
         analysis_inputs = [session, scale, known, histogram_choice, summary_group]
         analysis_outputs = [summary, histogram, summary_group, legend]
         table.change(analysis, analysis_inputs, analysis_outputs, concurrency_id="workflow", show_progress="hidden",
