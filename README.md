@@ -329,6 +329,7 @@ Current measurements include:
 - area
 - perimeter
 - major and minor diameter (`major_diameter_mm`, `minor_diameter_mm`): the axes of the ellipse with the same second moments as the mask, as in ImageJ's "Fit Ellipse"
+- perimeter: the length of the outline after a light smoothing (Gaussian, 2 pixels) that removes the zig-zag of pixel edges; without it, traced outlines are 5–25% too long and circularity is 10–35% too low. Circularity is 4π·area/perimeter²
 - maximum and minimum Feret diameter (`max_feret_diameter_mm`, `min_feret_diameter_mm`): caliper measurements on the outline. The maximum is the longest distance between two points on the outline, the closest match to a hand-measured maximum diameter; the minimum is the narrowest caliper width, the closest 2D match to the mesh size of a sieve fraction. For a circle all four diameters agree; for elongated or lobate specimens the ellipse axes are larger than the Feret diameters
 - equivalent diameter
 - aspect ratio
