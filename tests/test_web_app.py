@@ -949,3 +949,46 @@ class TestZoomAndRemoveByNumber(unittest.TestCase):
         web_app.select_row(self.session, None, None, types.SimpleNamespace(index=(0, 0)))
         x0, y0, x1, y1, _ = web_app.view_window(self.session)
         self.assertTrue(x0 <= 30 < x1 and y0 <= 30 < y1)
+
+
+class TestSplit(unittest.TestCase):
+
+    def setUp(self):
+        from shapely.geometry import Point
+        self.pair = Point(100, 100).buffer(40).union(Point(165, 100).buffer(30))
+        self.single = Point(300, 300).buffer(40)
+        self.session = {'image': np.zeros((400, 400, 3), dtype=np.uint8), 'name': 'test.png',
+                        'polygons': [self.pair, self.single], 'points': [], 'history': [], 'directory': None}
+
+    def test_touching_specimens_are_split_at_the_neck(self):
+        from shapely.geometry import Point
+        pieces = web_app.split_mask(self.pair)
+        self.assertEqual(len(pieces), 2)
+        self.assertAlmostEqual(pieces[0].area, Point(0, 0).buffer(40).area, delta=0.08 * pieces[0].area)
+        self.assertTrue(pieces[0].covers(Point(90, 100)) and pieces[1].covers(Point(170, 100)))
+
+    def test_single_or_lobed_shapes_are_not_split(self):
+        from shapely import affinity
+        from shapely.geometry import Point
+        lobed = Point(100, 100).buffer(30).union(Point(135, 100).buffer(22)).union(Point(118, 128).buffer(18))
+        notched = Point(100, 100).buffer(40).difference(Point(140, 100).buffer(8))
+        for shape in (self.single, affinity.scale(self.single, 3, 1), lobed, notched):
+            self.assertEqual(web_app.split_mask(shape), [])
+
+    def test_split_click_and_undo(self):
+        session, _, _, status, _ = web_app.edit(self.session, web_app.SPLIT, None, None, click(100, 100))
+        self.assertEqual(len(session['polygons']), 3)
+        self.assertIn('specimen 3', status)
+        self.assertEqual(session['mask_edits']['split'], 1)
+        web_app.undo(session)
+        self.assertEqual(session['polygons'], [self.pair, self.single])
+
+    def test_split_without_a_neck_explains(self):
+        with self.assertRaises(gr.Error):
+            web_app.edit(self.session, web_app.SPLIT, None, None, click(300, 300))
+        self.assertEqual(self.session['history'], [])
+
+    def test_split_keeps_the_tag(self):
+        self.session['tags'] = {self.pair.wkb: 'benthic'}
+        web_app.edit(self.session, web_app.SPLIT, None, None, click(100, 100))
+        self.assertEqual(web_app.current_tags(self.session), ['benthic', None, 'benthic'])
