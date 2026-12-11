@@ -76,6 +76,7 @@ from .plotting import (
 __version__ = "0.4.0"
 
 from .figures import plot_labelled_specimens, plot_segmentation_steps, plot_size_distribution  # noqa: E402
+from .scale_bar import find_scale_bars, snap_to_scale_bar  # noqa: E402
 from .provenance import (  # noqa: E402  (needs __version__)
     describe_file,
     make_processing_log,

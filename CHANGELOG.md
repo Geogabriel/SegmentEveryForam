@@ -24,6 +24,19 @@ point, see the
 - A third example, a benthic sample with a printed 100 µm scale bar, without
   stored masks, so clicking it runs the real segmentation.
 
+- `find_scale_bars(image)` finds printed scale bars: thin, straight,
+  horizontal lines of one flat colour, light on dark or dark on light,
+  measured between the centres of their end ticks. It finds the bar in all
+  three examples and two benthic images to within about a pixel, and nothing
+  else in them. `snap_to_scale_bar` moves a click to the nearest bar end.
+- In the browser prototype, a printed scale bar is found and marked when an
+  image is segmented, so only its length is left to type; clicks with
+  **Mark scale-bar endpoints** snap to the exact end of the bar when they land
+  within 25 pixels of it. The processing log records how the bar was marked.
+- **Fix a mask** opens in its own tab, next to Review masks and Compare with
+  original, with a larger editor that can zoom and pan; Apply or Cancel
+  return to Review masks.
+
 ### Fixed
 
 - Perimeter, and with it circularity and the perimeter-to-area ratio, was
