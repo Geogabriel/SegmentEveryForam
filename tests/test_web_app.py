@@ -873,3 +873,79 @@ def test_segmentation_marks_a_printed_scale_bar():
     assert session['scale_bar_source'] == 'detected'
     assert 'Found the printed scale bar (200 pixels long)' in status
     web_app.clear_session(session)
+
+
+class TestZoomAndRemoveByNumber(unittest.TestCase):
+
+    def setUp(self):
+        self.squares = [shapely.box(10, 10, 50, 50), shapely.box(100, 100, 150, 150),
+                        shapely.box(300, 300, 303, 303)]  # a tiny mask
+        image = np.zeros((400, 400, 3), dtype=np.uint8)
+        self.session = {'image': image, 'name': 'test.png', 'polygons': list(self.squares),
+                        'points': [], 'history': [], 'directory': None}
+
+    def test_zoom_click_shows_part_of_the_image_enlarged(self):
+        session, preview, _, status, _ = web_app.edit(self.session, web_app.ZOOM, None, None, click(300, 300))
+        self.assertEqual(session['view']['zoom'], 2)
+        self.assertIn('2×', status)
+        x0, y0, x1, y1, factor = web_app.view_window(session)
+        self.assertEqual((x0, y0, x1, y1), (200, 200, 400, 400))  # kept inside the image
+        self.assertEqual(preview.size, (round(200 * factor), round(200 * factor)))
+        self.assertEqual(session['history'], [])  # zooming is not an edit
+
+    def test_clicks_on_a_zoomed_view_map_to_image_pixels(self):
+        web_app.edit(self.session, web_app.ZOOM, None, None, click(300, 300))
+        _, _, _, _, factor = web_app.view_window(self.session)
+        # The tiny mask sits at 300-303; on screen it is at (300 - 200) * factor.
+        shown = (101.5 * factor, 101.5 * factor)
+        session, *_ = web_app.edit(self.session, web_app.REMOVE, None, None, click(*shown))
+        self.assertEqual(session['polygons'], self.squares[:2])
+
+    def test_zoom_out_and_whole_image(self):
+        web_app.edit(self.session, web_app.ZOOM, None, None, click(300, 300))
+        web_app.edit(self.session, web_app.ZOOM, None, None, click(300, 300))
+        self.assertEqual(self.session['view']['zoom'], 4)
+        web_app.zoom_out(self.session)
+        self.assertEqual(self.session['view']['zoom'], 2)
+        session, preview, status = web_app.whole_image(self.session)
+        self.assertIsNone(session['view'])
+        self.assertEqual(preview.size, (400, 400))
+        self.assertIn('whole image', status)
+
+    def test_zoom_is_limited(self):
+        for _ in range(20):
+            web_app.edit(self.session, web_app.ZOOM, None, None, click(300, 300))
+        x0, y0, x1, y1, _ = web_app.view_window(self.session)
+        self.assertGreaterEqual(x1 - x0, web_app.ZOOM_MIN_WINDOW_PX)
+
+    def test_a_click_just_outside_a_small_mask_picks_it(self):
+        session, *_ = web_app.edit(self.session, web_app.REMOVE, None, None, click(305, 305))
+        self.assertEqual(session['polygons'], self.squares[:2])
+        with self.assertRaises(gr.Error):  # far from every mask
+            web_app.edit(self.session, web_app.REMOVE, None, None, click(250, 20))
+
+    def test_compare_shows_the_whole_image_when_zoomed(self):
+        web_app.edit(self.session, web_app.ZOOM, None, None, click(300, 300))
+        original, masks = web_app.compare_images(self.session)
+        self.assertEqual(masks.size, original.size)
+
+    def test_remove_by_number(self):
+        session, _, _, status, table, box = web_app.remove_numbers(self.session, '1, 3')
+        self.assertEqual(session['polygons'], [self.squares[1]])
+        self.assertIn('specimens 1, 3; 1 remains', status)
+        self.assertEqual(box, '')
+        web_app.undo(session)
+        self.assertEqual(session['polygons'], self.squares)
+
+    def test_remove_by_number_ranges_and_errors(self):
+        self.assertEqual(web_app.parse_numbers('1-2; 3', 3), [1, 2, 3])
+        for text in ('', 'abc', '4', '0'):
+            with self.assertRaises(gr.Error):
+                web_app.parse_numbers(text, 3)
+        self.assertEqual(self.session['history'], [])
+
+    def test_choosing_a_row_while_zoomed_brings_it_into_view(self):
+        web_app.edit(self.session, web_app.ZOOM, None, None, click(300, 300))
+        web_app.select_row(self.session, None, None, types.SimpleNamespace(index=(0, 0)))
+        x0, y0, x1, y1, _ = web_app.view_window(self.session)
+        self.assertTrue(x0 <= 30 < x1 and y0 <= 30 < y1)
