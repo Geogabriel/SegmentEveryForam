@@ -12,6 +12,13 @@ point, see the
 
 ## [Unreleased]
 
+### Fixed
+
+- In the browser prototype, a message such as "There is nothing to undo"
+  or "Click inside the mask you want to remove" no longer blanks the image,
+  table and status with Error badges until a later action succeeds. Such
+  messages now show as a pop-up and leave everything on the page as it was.
+
 ## [0.5.0] - 2026-12-11
 
 ### Added

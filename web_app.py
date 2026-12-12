@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import functools
 import math
 import os
 import time
@@ -1630,6 +1631,20 @@ def launch(**kwargs):
     return build_app().launch(theme=theme(), css=CSS, **kwargs)
 
 
+def keep_outputs(fn, count):
+    """Wrap an event handler so that a gr.Error is shown as a pop-up and leaves
+    every output as it was. Raised directly, Gradio marks each output with an
+    "Error" badge and blanks the image until a later action succeeds."""
+    @functools.wraps(fn)
+    def handler(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except gr.Error as error:
+            gr.Warning(getattr(error, "message", str(error)), title="Not done")
+            return gr.skip() if count == 1 else tuple(gr.skip() for _ in range(count))
+    return handler
+
+
 def build_app():
     with gr.Blocks(title="SegmentEveryForam", delete_cache=(3600, 7200)) as app:
         # The style also travels with the app, so the arrow pointer shows however it is
@@ -1789,6 +1804,9 @@ def build_app():
         # could export as a real depth or age. Clearing them on load shows
         # them as blank.
         app.load(lambda: (None,) * 7, outputs=[scale, known, depth, age, min_size, filter_low, filter_high])
+    for block_fn in app.fns.values():
+        if block_fn.fn is not None and block_fn.outputs:
+            block_fn.fn = keep_outputs(block_fn.fn, len(block_fn.outputs))
     return app.queue()
 
 
