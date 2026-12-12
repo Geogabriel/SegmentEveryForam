@@ -1337,6 +1337,29 @@ _CHECKPOINT_PARAM_KEYS = (
 )
 
 
+def _crop_to_mask(mask):
+    """The smallest crop holding every pixel of a mask, and its top-left corner (row, column)."""
+    mask = np.asarray(mask).astype(bool, copy=False)
+    rows = np.flatnonzero(mask.any(axis=1))
+    if not rows.size:
+        return None, (0, 0)
+    y0, y1 = int(rows[0]), int(rows[-1]) + 1
+    columns = np.flatnonzero(mask[y0:y1].any(axis=0))
+    x0, x1 = int(columns[0]), int(columns[-1]) + 1
+    return mask[y0:y1, x0:x1], (y0, x0)
+
+
+def _overlap(first, first_corner, second, second_corner):
+    """Number of pixels two cropped masks share."""
+    (ay, ax), (by, bx) = first_corner, second_corner
+    y0, x0 = max(ay, by), max(ax, bx)
+    y1 = min(ay + first.shape[0], by + second.shape[0])
+    x1 = min(ax + first.shape[1], bx + second.shape[1])
+    if y0 >= y1 or x0 >= x1:
+        return 0
+    return int(np.count_nonzero(first[y0 - ay:y1 - ay, x0 - ax:x1 - ax] & second[y0 - by:y1 - by, x0 - bx:x1 - bx]))
+
+
 def predict_with_box_prompts(
     image, model, sam, *, min_grain_area=50, min_area=400, box_padding=4,
     duplicate_iou=0.7,
@@ -1361,6 +1384,9 @@ def predict_with_box_prompts(
 
     predictor = SAM2ImagePredictor(sam)
     predictor.set_image(image)
+    # Each mask is kept as the crop around its pixels, with the crop's corner,
+    # so the steps below work on a few thousand pixels instead of the whole
+    # image per specimen. The results are the same as with full-size masks.
     proposals = []
     for region in regions:
         y0, x0, y1, x1 = region.bbox
@@ -1371,16 +1397,16 @@ def predict_with_box_prompts(
         ], dtype=np.float32)
         masks, scores, _ = predictor.predict(box=box, multimask_output=True)
         index = int(np.argmax(scores))
-        mask = masks[index].astype(bool, copy=False)
-        area = int(mask.sum())
+        crop, corner = _crop_to_mask(masks[index])
+        area = int(np.count_nonzero(crop)) if crop is not None else 0
         if area and area >= min_area:
-            proposals.append((float(scores[index]), mask, area, box))
+            proposals.append((float(scores[index]), crop, corner, area, box))
 
     kept = []
     for proposal in sorted(proposals, key=lambda entry: entry[0], reverse=True):
-        _, mask, area, _ = proposal
-        for _, other, other_area, _ in kept:
-            intersection = np.count_nonzero(mask & other)
+        _, crop, corner, area, _ = proposal
+        for _, other, other_corner, other_area, _ in kept:
+            intersection = _overlap(crop, corner, other, other_corner)
             if intersection / (area + other_area - intersection) >= duplicate_iou:
                 break
         else:
@@ -1388,11 +1414,7 @@ def predict_with_box_prompts(
 
     polygons = []
     boxes = []
-    for _, mask, _, box in kept:
-        ys, xs = np.nonzero(mask)
-        y0, y1 = int(ys.min()), int(ys.max()) + 1
-        x0, x1 = int(xs.min()), int(xs.max()) + 1
-        crop = mask[y0:y1, x0:x1]
+    for _, crop, (y0, x0), _, box in kept:
         transform = Affine.translation(x0 - 0.5, y0 - 0.5)
         parts = []
         for geometry, _ in shapes(crop.astype(np.uint8), mask=crop, transform=transform):
