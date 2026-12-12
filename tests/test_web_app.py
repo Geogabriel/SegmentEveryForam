@@ -992,3 +992,27 @@ class TestSplit(unittest.TestCase):
         self.session['tags'] = {self.pair.wkb: 'benthic'}
         web_app.edit(self.session, web_app.SPLIT, None, None, click(100, 100))
         self.assertEqual(web_app.current_tags(self.session), ['benthic', None, 'benthic'])
+
+
+class TestErrorsKeepOutputs(unittest.TestCase):
+
+    def test_an_error_leaves_every_output_as_it_was(self):
+        def failing(session):
+            raise gr.Error("There is nothing to undo.")
+        with unittest.mock.patch.object(gr, 'Warning') as warning:
+            result = web_app.keep_outputs(failing, 3)(None)
+        self.assertEqual(len(result), 3)
+        self.assertTrue(all(isinstance(value, type(gr.skip())) for value in result))
+        warning.assert_called_once()
+        self.assertEqual(warning.call_args.args[0], "There is nothing to undo.")
+
+    def test_select_handlers_keep_their_signature(self):
+        import inspect
+        wrapped = web_app.keep_outputs(web_app.edit, 5)
+        self.assertEqual(inspect.signature(wrapped), inspect.signature(web_app.edit))
+
+    def test_every_handler_with_outputs_is_wrapped(self):
+        app = web_app.build_app()
+        handlers = [fn.fn for fn in app.fns.values() if fn.fn is not None and fn.outputs]
+        self.assertTrue(handlers)
+        self.assertTrue(all(hasattr(handler, '__wrapped__') for handler in handlers))
