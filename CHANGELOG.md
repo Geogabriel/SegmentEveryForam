@@ -12,6 +12,15 @@ point, see the
 
 ## [Unreleased]
 
+### Changed
+
+- `predict_with_box_prompts` keeps each SAM mask as a crop around its
+  pixels, so removing duplicate masks and tracing outlines no longer go
+  through the whole image for every specimen. On a 5.9 MP image with 110
+  candidates (Colab T4), these two steps took 11.3 s of the 21.7 s
+  detection; the results are identical. On the Hugging Face Space this time
+  counts as GPU time.
+
 ### Fixed
 
 - In the browser prototype, a message such as "There is nothing to undo"

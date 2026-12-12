@@ -847,3 +847,37 @@ class TestGetAreaWeightedDistribution(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBoxPromptBookkeeping(unittest.TestCase):
+    """Duplicate removal and outlines work on cropped masks; they must match full-size masks."""
+
+    def setUp(self):
+        from skimage.draw import ellipse
+        self.shape = (300, 400)
+        rng = np.random.default_rng(0)
+        self.masks = []
+        for _ in range(25):
+            mask = np.zeros(self.shape, bool)
+            rr, cc = ellipse(rng.integers(20, 280), rng.integers(20, 380), rng.integers(8, 40),
+                             rng.integers(8, 40), shape=self.shape)
+            mask[rr, cc] = True
+            self.masks.append(mask)
+
+    def test_crop_to_mask(self):
+        from segmenteveryforam.segmenteveryforam import _crop_to_mask
+        for mask in self.masks:
+            crop, (y0, x0) = _crop_to_mask(mask.astype(np.float32))
+            rebuilt = np.zeros(self.shape, bool)
+            rebuilt[y0:y0 + crop.shape[0], x0:x0 + crop.shape[1]] = crop
+            self.assertTrue(np.array_equal(rebuilt, mask))
+            ys, xs = np.nonzero(mask)
+            self.assertEqual((y0, x0), (ys.min(), xs.min()))
+        self.assertIsNone(_crop_to_mask(np.zeros(self.shape))[0])
+
+    def test_overlap_matches_full_size_masks(self):
+        from segmenteveryforam.segmenteveryforam import _crop_to_mask, _overlap
+        crops = [_crop_to_mask(mask) for mask in self.masks]
+        for i, first in enumerate(self.masks):
+            for j, second in enumerate(self.masks):
+                self.assertEqual(_overlap(*crops[i], *crops[j]), np.count_nonzero(first & second))
