@@ -507,16 +507,19 @@ def segment(path, previous, polygons=None, points=(), scale_um=None):
     gpu_timing = []
     if polygons is None:
         found, prediction, boxes, *gpu_timing = detect_specimens(image)
-        polygons, _, nested = sef.remove_nested_polygons(found)
+        nested_report = {}
+        polygons, _, nested = sef.remove_nested_polygons(found, report=nested_report)
+        groups = nested_report.get("merged_groups_dropped", 0)
         # Kept for the segmentation-steps figure in the export.
         detection = {"prediction": prediction, "boxes": boxes, "polygons": list(polygons),
                      "dropped": len(nested)}
         segmentation = {"source": "U-Net and SAM 2.1 box prompts", "masks_from_models": len(found),
-                        "nested_masks_removed": len(nested)}
+                        "nested_masks_removed": len(nested) - groups, "merged_group_masks_removed": groups}
         oversized = gpu_timing[0].pop("oversized_masks_dropped", 0) if gpu_timing else 0
         segmentation["oversized_masks_dropped"] = oversized
     else:
         nested = []
+        groups = 0
         oversized = 0
         detection = None
         segmentation = {"source": "stored example masks", "masks_from_file": len(polygons)}
@@ -544,9 +547,13 @@ def segment(path, previous, polygons=None, points=(), scale_um=None):
     preview = review_image(session)
     clear_session(previous)
     found_text = f"Detected {len(polygons)} specimens"
-    if nested:
-        found_text += (f" (and dropped {len(nested)} small mask{'s' if len(nested) != 1 else ''} "
+    small = len(nested) - groups
+    if small:
+        found_text += (f" (and dropped {small} small mask{'s' if small != 1 else ''} "
                        "lying inside larger ones)")
+    if groups:
+        found_text += (f"; {groups} mask{'s' if groups != 1 else ''} covering a pile of touching specimens "
+                       f"{'were' if groups != 1 else 'was'} left out and the specimens inside kept")
     if oversized:
         found_text += (f"; {oversized} mask{'s' if oversized != 1 else ''} that spread far beyond "
                        f"{'their' if oversized != 1 else 'its'} candidate specimen "

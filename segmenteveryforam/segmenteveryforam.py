@@ -1480,7 +1480,8 @@ def touches_edge(polygons, image_shape, margin=2):
     return flags
 
 
-def remove_nested_polygons(polygons, boxes=None, *, inside_fraction=0.95, max_cover=0.5):
+def remove_nested_polygons(polygons, boxes=None, *, inside_fraction=0.95, max_cover=0.5,
+                           min_group=3, group_ratio=10, report=None):
     """Drop small masks that lie almost entirely inside a larger mask.
 
     SAM sometimes returns a separate mask for a bright spot, an aperture or a
@@ -1490,6 +1491,14 @@ def remove_nested_polygons(polygons, boxes=None, *, inside_fraction=0.95, max_co
     ``max_cover`` of its area, none of them is removed: the larger mask may
     then be several specimens merged into one, and the smaller masks the
     real specimens.
+
+    On a dense tray, SAM can also return one mask over a whole pile of
+    touching specimens. A larger mask holding at least ``min_group`` masks and
+    more than ``group_ratio`` times the median mask area is such a pile: it is
+    removed, and the specimens inside it kept. A specimen with a few chamber
+    masks inside is of ordinary size, so it is not affected. If ``report`` is
+    a dict, the number of pile masks removed is stored in it as
+    ``"merged_groups_dropped"``.
 
     Parameters
     ----------
@@ -1531,9 +1540,16 @@ def remove_nested_polygons(polygons, boxes=None, *, inside_fraction=0.95, max_co
             container = min(containers, key=lambda other: polygons[other].area)
             nested.setdefault(container, []).append(index)
     removed = set()
+    groups = 0
+    median_area = float(np.median([polygon.area for polygon in polygons])) if polygons else 0.0
     for container, members in nested.items():
-        if sum(polygons[member].area for member in members) < max_cover * polygons[container].area:
+        if len(members) >= min_group and polygons[container].area > group_ratio * median_area:
+            removed.add(container)  # a pile of specimens: keep the specimens instead
+            groups += 1
+        elif sum(polygons[member].area for member in members) < max_cover * polygons[container].area:
             removed.update(members)
+    if report is not None:
+        report["merged_groups_dropped"] = groups
     kept = [polygon for index, polygon in enumerate(polygons) if index not in removed]
     kept_boxes = None
     if boxes is not None:

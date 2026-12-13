@@ -12,6 +12,22 @@ point, see the
 
 ## [Unreleased]
 
+### Fixed
+
+- `remove_nested_polygons` no longer drops the specimens inside a mask
+  that covers a whole pile of touching specimens. A mask holding at least 3
+  others and more than 10 times the median mask area is removed instead,
+  and the specimens inside kept (`min_group`, `group_ratio`; `report={}`
+  gives the count). On a dense 390C-U1557B tray, one such mask had hidden
+  48 specimens. A specimen with a few chamber masks inside is ordinary-sized
+  and still loses only the chamber masks.
+- Scale-bar detection finds coloured bars: light bars are judged on each
+  pixel's brightest channel and dark bars on its darkest, so a red bar on
+  black is found. Candidates are ranked by length and end ticks, no longer
+  favouring thin lines, which had ranked a 1-px dark gap between two pale
+  specimens above the red 200 µm bar on that tray. The three example
+  images give the same bars as before.
+
 ### Added
 
 - `predict_with_box_prompts` drops a SAM mask more than 25 times the area
