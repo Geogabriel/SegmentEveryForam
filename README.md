@@ -20,9 +20,9 @@ It is built on [Segmenteverygrain](https://github.com/zsylvester/segmenteverygra
 
 ## Demo
 
-https://github.com/user-attachments/assets/80923e61-fa00-495a-83e2-f1c10351fb63
+https://github.com/user-attachments/assets/2ab7fbc4-b7a0-4ad0-95dd-55fe6008d22c 
 
-A 70-second walkthrough on the [live Space](https://huggingface.co/spaces/Geogabriel/SegmentEveryForam): segment an example image, remove and re-add a mask, trim a mask with the brush, check the measurements, and export the results.
+A 72-second walkthrough on the [live Space](https://huggingface.co/spaces/Geogabriel/SegmentEveryForam): segment an example image, remove stray masks and the specimens on the image edge, compare the masks with the original photo, check the measurements, and export the results.
 
 ## Choose a workflow
 
