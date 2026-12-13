@@ -14,6 +14,15 @@ point, see the
 
 ### Fixed
 
+- Scale bars drawn in a filled label box (a black bar on a light-grey box
+  over a dark tray, as on the 401-U1611A Orbulina trays) are found. A dark
+  bar is compared with the area around it, not the whole image; bars down
+  to 2% of the image width are accepted (was 3%); a candidate whose rows
+  just above or below carry on in its colour (the strip along the top of a
+  label box) is rejected; and end ticks must be strokes joined to the bar,
+  so label text near the bar no longer counts as ticks. A bar without
+  ticks is measured from the outer edge of its first pixel to the outer
+  edge of its last (73 px for a 73-pixel bar; it was one pixel short).
 - `remove_nested_polygons` no longer drops the specimens inside a mask
   that covers a whole pile of touching specimens. A mask holding at least 3
   others and more than 10 times the median mask area is removed instead,

@@ -26,3 +26,28 @@ class TestColouredScaleBar(unittest.TestCase):
         self.assertAlmostEqual(x1, 224, delta=1.5)
         self.assertTrue(299 <= y0 <= 303)
         self.assertEqual(bars[0]['ticks'], 2)
+
+
+class TestFramedScaleBar(unittest.TestCase):
+    """A black bar in a light-grey label box on a dark tray, as some microscope software draws it."""
+
+    def framed(self):
+        rng = np.random.default_rng(1)
+        image = rng.integers(20, 45, (800, 1200, 3)).astype(np.uint8)  # dark tray
+        image[80:175, 130:300] = 190  # label box
+        image[95:120, 140:290:12] = 0  # the "200 µm" text, as dark strokes
+        image[110:122, 150:280] = 190
+        image[144:151, 170:243] = 0  # the bar: 73 px, no end ticks
+        return image
+
+    def test_black_bar_in_a_grey_box_is_found_end_to_end(self):
+        bars = sef.find_scale_bars(self.framed())
+        self.assertTrue(bars)
+        (x0, y0), (x1, _) = bars[0]['points']
+        self.assertAlmostEqual(x1 - x0, 73, delta=0.6)
+        self.assertTrue(144 <= y0 <= 150)
+
+    def test_the_box_edge_is_not_taken_for_a_bar(self):
+        for bar in sef.find_scale_bars(self.framed()):
+            (_, y), _ = bar['points']
+            self.assertFalse(78 <= y <= 94, bar)  # the strip along the box top

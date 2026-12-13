@@ -847,9 +847,10 @@ class TestScaleBar(unittest.TestCase):
         session['image'] = image
         web_app.edit(session, web_app.CALIBRATE, None, None, click(104, 196))
         result = web_app.edit(session, web_app.CALIBRATE, None, None, click(296, 207))
-        self.assertEqual(session['points'], [(100.0, 201.0), (300.0, 201.0)])
+        # A bar of 201 pixels (100-300) without ticks measures edge to edge.
+        self.assertEqual(session['points'], [(99.5, 201.0), (300.5, 201.0)])
         self.assertIn('Snapped', result[3])
-        self.assertIn('200.0 pixels', result[3])
+        self.assertIn('201.0 pixels', result[3])
         self.assertEqual(session['scale_bar_source'], 'clicked, snapped to the bar end')
 
 
@@ -869,9 +870,9 @@ def test_segmentation_marks_a_printed_scale_bar():
             session, _, _, _, _, _, status, _ = web_app.segment(str(path), None)
     finally:
         web_app.detect_specimens = original
-    assert session['points'] == [(100.0, 251.0), (300.0, 251.0)]
+    assert session['points'] == [(99.5, 251.0), (300.5, 251.0)]  # 201 pixels, edge to edge
     assert session['scale_bar_source'] == 'detected'
-    assert 'Found the printed scale bar (200 pixels long)' in status
+    assert 'Found the printed scale bar (201 pixels long)' in status
     web_app.clear_session(session)
 
 
