@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+import unittest.mock
 import numpy as np
 from matplotlib import pyplot as plt
 from matplotlib.patches import Polygon as MplPolygon
@@ -881,3 +882,72 @@ class TestBoxPromptBookkeeping(unittest.TestCase):
         for i, first in enumerate(self.masks):
             for j, second in enumerate(self.masks):
                 self.assertEqual(_overlap(*crops[i], *crops[j]), np.count_nonzero(first & second))
+
+
+class TestOversizedMasks(unittest.TestCase):
+    """A SAM mask far larger than its prompt box (background, not a specimen) is dropped."""
+
+    def run_prompts(self, interiors, sam_masks, **kwargs):
+        import segmenteveryforam.segmenteveryforam as module
+        height, width = interiors.shape
+
+        def fake_prediction(image, model, I=256):
+            prediction = np.zeros((height, width, 3), np.float32)
+            prediction[:, :, 1] = interiors
+            return prediction
+
+        class FakePredictor:
+            def __init__(self, sam):
+                self.calls = 0
+
+            def set_image(self, image):
+                pass
+
+            def predict(self, box, multimask_output):
+                x0, y0, x1, y1 = box
+                for mask in sam_masks:  # the mask whose own interior sits in this box
+                    if interiors[int(y0):int(y1) + 1, int(x0):int(x1) + 1][mask[int(y0):int(y1) + 1,
+                                                                                int(x0):int(x1) + 1]].any():
+                        return np.stack([mask] * 3).astype(np.float32), np.array([0.9, 0.5, 0.1]), None
+                raise AssertionError("no mask for this box")
+
+        with unittest.mock.patch.object(module, 'predict_image', fake_prediction), \
+                unittest.mock.patch.object(module, 'SAM2ImagePredictor', FakePredictor):
+            report = {}
+            polygons, _, _ = module.predict_with_box_prompts(
+                np.zeros((height, width, 3), np.uint8), None, None, report=report, **kwargs)
+        return polygons, report
+
+    def test_background_mask_from_a_speck_is_dropped(self):
+        from skimage.draw import disk
+        interiors = np.zeros((400, 600), bool)
+        specimen = np.zeros_like(interiors)
+        specimen[disk((200, 200), 50)] = True
+        interiors[disk((200, 200), 44)] = True
+        interiors[0:9, 590:600] = True  # a speck in the corner
+        background = np.zeros_like(interiors)
+        background[0:150, :] = True  # SAM returns a band of background for the speck
+        background[0:9, 590:600] = True
+        background &= ~specimen
+        polygons, report = self.run_prompts(interiors, [specimen, background], min_grain_area=20)
+        self.assertEqual(len(polygons), 1)
+        self.assertEqual(report['oversized_masks_dropped'], 1)
+
+    def test_a_specimen_filling_the_image_is_kept(self):
+        from skimage.draw import disk
+        interiors = np.zeros((400, 400), bool)
+        interiors[disk((200, 200), 170)] = True
+        specimen = np.zeros_like(interiors)
+        specimen[disk((200, 200), 185)] = True  # about two thirds of the image
+        polygons, report = self.run_prompts(interiors, [specimen])
+        self.assertEqual(len(polygons), 1)
+        self.assertEqual(report['oversized_masks_dropped'], 0)
+
+    def test_a_partly_detected_specimen_is_kept(self):
+        from skimage.draw import disk
+        interiors = np.zeros((400, 400), bool)
+        interiors[disk((200, 200), 15)] = True  # the U-Net found only the middle
+        specimen = np.zeros_like(interiors)
+        specimen[disk((200, 200), 60)] = True  # SAM outlines all of it: 4 times wider than the box
+        polygons, report = self.run_prompts(interiors, [specimen])
+        self.assertEqual(len(polygons), 1)

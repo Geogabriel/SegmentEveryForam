@@ -181,13 +181,15 @@ def detect_specimens(image):
     unet, sam = models()
     loaded = time.perf_counter()
     with keras.device("cuda"):  # Keras puts the U-Net's inputs on the GPU
-        found, prediction, boxes = sef.predict_with_box_prompts(image, unet, sam)
+        report = {}
+        found, prediction, boxes = sef.predict_with_box_prompts(image, unet, sam, report=report)
     prediction = (np.clip(prediction, 0, 1) * 255).astype(np.uint8)  # 8-bit saves memory
     finished = time.perf_counter()
     # Time spent inside the GPU step, to size the ZeroGPU durations requested above.
     timing = {"device": gpu_name(), "model_loading_s": round(loaded - started, 2),
               "unet_and_sam_s": round(finished - loaded, 2), "gpu_step_s": round(finished - started, 2),
-              "megapixels": round(image.shape[0] * image.shape[1] / 1e6, 1)}
+              "megapixels": round(image.shape[0] * image.shape[1] / 1e6, 1),
+              "oversized_masks_dropped": report.get("oversized_masks_dropped", 0)}
     print(f"[timing] detection {timing}", flush=True)
     return found, prediction, np.asarray(boxes, dtype=np.float32).reshape(-1, 4), timing
 
@@ -478,6 +480,19 @@ def save_masks(polygons, path):
     Path(path).write_text(json.dumps(collection), encoding="utf-8")
 
 
+# Specimens this many times the median area are named in the status after
+# segmentation, so a mask covering background or several specimens is checked.
+LARGE_SPECIMEN_RATIO = 10
+
+
+def oversized_specimens(polygons):
+    """Indices of specimens more than LARGE_SPECIMEN_RATIO times the median area (needs 3 or more)."""
+    if len(polygons) < 3:
+        return []
+    median = float(np.median([polygon.area for polygon in polygons]))
+    return [index for index, polygon in enumerate(polygons) if polygon.area > LARGE_SPECIMEN_RATIO * median]
+
+
 def segment(path, previous, polygons=None, points=(), scale_um=None):
     if not path:
         raise gr.Error("Upload a microscope image first.")
@@ -498,8 +513,11 @@ def segment(path, previous, polygons=None, points=(), scale_um=None):
                      "dropped": len(nested)}
         segmentation = {"source": "U-Net and SAM 2.1 box prompts", "masks_from_models": len(found),
                         "nested_masks_removed": len(nested)}
+        oversized = gpu_timing[0].pop("oversized_masks_dropped", 0) if gpu_timing else 0
+        segmentation["oversized_masks_dropped"] = oversized
     else:
         nested = []
+        oversized = 0
         detection = None
         segmentation = {"source": "stored example masks", "masks_from_file": len(polygons)}
     segmentation["seconds"] = round(time.perf_counter() - started, 2)
@@ -529,6 +547,15 @@ def segment(path, previous, polygons=None, points=(), scale_um=None):
     if nested:
         found_text += (f" (and dropped {len(nested)} small mask{'s' if len(nested) != 1 else ''} "
                        "lying inside larger ones)")
+    if oversized:
+        found_text += (f"; {oversized} mask{'s' if oversized != 1 else ''} that spread far beyond "
+                       f"{'their' if oversized != 1 else 'its'} candidate specimen "
+                       f"{'were' if oversized != 1 else 'was'} left out")
+    large = oversized_specimens(polygons)
+    if large:
+        found_text += (f". Specimen{'s' if len(large) != 1 else ''} {numbers_text(large)} "
+                       f"{'are' if len(large) != 1 else 'is'} more than {LARGE_SPECIMEN_RATIO} times "
+                       "the median specimen area; check that each is one specimen")
     edge = edge_specimens(session)
     if edge:
         found_text += (f". {len(edge)} specimen{'s touch' if len(edge) != 1 else ' touches'} the image edge "

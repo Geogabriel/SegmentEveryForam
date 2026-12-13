@@ -1016,3 +1016,39 @@ class TestErrorsKeepOutputs(unittest.TestCase):
         handlers = [fn.fn for fn in app.fns.values() if fn.fn is not None and fn.outputs]
         self.assertTrue(handlers)
         self.assertTrue(all(hasattr(handler, '__wrapped__') for handler in handlers))
+
+
+class TestOversizedSpecimens(unittest.TestCase):
+
+    def test_specimens_far_above_the_median_are_named(self):
+        small = [shapely.box(i * 30, 0, i * 30 + 20, 20) for i in range(5)]
+        large = shapely.box(0, 100, 200, 300)
+        self.assertEqual(web_app.oversized_specimens(small + [large]), [5])
+        self.assertEqual(web_app.oversized_specimens(small), [])
+        self.assertEqual(web_app.oversized_specimens([small[0], large]), [])  # too few to judge
+
+
+class TestSegmentReportsOversized(unittest.TestCase):
+
+    def test_status_and_log_mention_dropped_and_large_masks(self):
+        import tempfile
+        from pathlib import Path
+        from PIL import Image
+        found = [shapely.Point(20 + 25 * i, 20).buffer(8) for i in range(4)] + [shapely.box(10, 50, 110, 95)]
+        original = web_app.detect_specimens
+        web_app.detect_specimens = lambda image: (found, np.zeros((100, 120, 3), np.uint8),
+                                                  np.zeros((5, 4), np.float32),
+                                                  {'gpu_step_s': 1.0, 'oversized_masks_dropped': 1})
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / 'tray.png'
+                Image.new('RGB', (120, 100)).save(path)
+                session, _, _, _, _, _, status, _ = web_app.segment(str(path), None)
+        finally:
+            web_app.detect_specimens = original
+        self.assertIn('1 mask that spread far beyond its candidate specimen was left out', status)
+        self.assertIn('Specimen 5 is more than 10 times the median specimen area', status)
+        segmentation = session['provenance']['segmentation']
+        self.assertEqual(segmentation['oversized_masks_dropped'], 1)
+        self.assertNotIn('oversized_masks_dropped', segmentation['gpu_timing'])
+        web_app.clear_session(session)
