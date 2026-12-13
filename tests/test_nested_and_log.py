@@ -79,3 +79,26 @@ class TestProcessingLog(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestMergedPile(unittest.TestCase):
+
+    def setUp(self):
+        self.loose = [shapely.box(1000 + 60 * i, 0, 1040 + 60 * i, 40) for i in range(6)]
+
+    def test_a_mask_over_a_pile_is_dropped_and_its_specimens_kept(self):
+        inside = [shapely.box(20 + 60 * i, 20, 60 + 60 * i, 60) for i in range(5)]
+        pile = shapely.box(0, 0, 500, 500)  # far larger than a specimen, covering many
+        report = {}
+        kept, _, removed = sef.remove_nested_polygons([pile] + inside + self.loose, report=report)
+        self.assertEqual(removed, [0])
+        self.assertEqual(kept, inside + self.loose)
+        self.assertEqual(report['merged_groups_dropped'], 1)
+
+    def test_chamber_masks_inside_an_ordinary_specimen_are_still_dropped(self):
+        specimen = shapely.box(0, 0, 45, 45)  # about the size of the others
+        chambers = [shapely.box(2, 2, 14, 14), shapely.box(20, 2, 32, 14), shapely.box(10, 20, 22, 32)]
+        report = {}
+        kept, _, removed = sef.remove_nested_polygons([specimen] + chambers + self.loose, report=report)
+        self.assertEqual(removed, [1, 2, 3])
+        self.assertEqual(report['merged_groups_dropped'], 0)

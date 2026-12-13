@@ -23,12 +23,14 @@ def find_scale_bars(image, max_thickness=10, min_length_fraction=0.03):
     if pixels.ndim == 2:
         pixels = pixels[..., None]
     pixels = pixels[..., :3]
-    gray = pixels.mean(axis=2)
-    height, width = gray.shape
+    # A coloured bar (red is common) is bright in only one channel, so light bars
+    # are judged on each pixel's brightest channel and dark bars on its darkest.
+    brightest, darkest = pixels.max(axis=2), pixels.min(axis=2)
+    height, width = brightest.shape
     min_length = max(20, int(min_length_fraction * width))
     candidates = []
     for polarity in (1, -1):  # light bar on dark ground, then dark bar on light ground
-        signal = gray * polarity
+        signal = brightest if polarity == 1 else -darkest
         # A bar pixel is much brighter (or darker) than the background a few pixels above and below.
         # Compare with the background on at least one side: the label text usually
         # sits on the other. The offset is larger than a bar is thick, so the
@@ -37,9 +39,11 @@ def find_scale_bars(image, max_thickness=10, min_length_fraction=0.03):
         above = np.roll(signal, offset, axis=0)
         below = np.roll(signal, -offset, axis=0)
         contrast = signal - np.minimum(above, below)
-        # The bar itself must stand out from the image as a whole; without this,
-        # the dark gap beside a bright bar would count as a dark bar.
-        line = (contrast > 60) & (signal > np.median(signal) + 60)
+        line = contrast > 60
+        if polarity == -1:
+            # A dark bar must also stand out from the image as a whole; without
+            # this, the dark gap beside a bright bar would count as a dark bar.
+            line &= signal > np.median(signal) + 60
         # Keep only long horizontal runs.
         line = ndi.binary_opening(line, structure=np.ones((1, min_length), bool))
         labels, count = ndi.label(line)
@@ -78,7 +82,10 @@ def find_scale_bars(image, max_thickness=10, min_length_fraction=0.03):
             if len(run) < 10 or run.std(axis=0).max() > 2.5:
                 continue
             straightness = labels[rows, cols][labels[rows, cols] == index].size / (thickness * length)
-            score = length * (1 + ticks) * straightness / thickness
+            # Longer bars with end ticks rank first. Thickness is not used: a
+            # soft-edged coloured bar measures thicker than a hairline gap
+            # between two specimens.
+            score = length * (1 + ticks) * straightness
             candidates.append({"points": ((x0, y), (x1, y)), "length_px": x1 - x0, "thickness": thickness,
                                "ticks": ticks, "polarity": polarity, "score": score})
     return sorted(candidates, key=lambda c: c["score"], reverse=True)
