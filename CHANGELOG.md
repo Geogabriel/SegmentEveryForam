@@ -12,6 +12,20 @@ point, see the
 
 ## [Unreleased]
 
+### Added
+
+- `predict_with_box_prompts` drops a SAM mask more than 25 times the area
+  of its prompt box (`max_mask_to_box`). On a 63R-CC Orbulina tray, a
+  74-pixel speck in the image corner gave SAM a box of about 18 x 15 px,
+  and SAM returned a mask of the striped background covering much of the
+  image. A specimen fills roughly its box however much of the image it
+  covers, so single large specimens are kept. Pass `report={}` to get the
+  number dropped; the browser prototype shows it in the status and logs it
+  as `segmentation.oversized_masks_dropped`.
+- After segmentation, the browser prototype names any specimen more than 10
+  times the median specimen area (with 3 or more specimens), so a mask
+  covering background or several specimens is checked. Nothing is removed.
+
 ### Changed
 
 - `predict_with_box_prompts` keeps each SAM mask as a crop around its

@@ -1362,7 +1362,7 @@ def _overlap(first, first_corner, second, second_corner):
 
 def predict_with_box_prompts(
     image, model, sam, *, min_grain_area=50, min_area=400, box_padding=4,
-    duplicate_iou=0.7,
+    duplicate_iou=0.7, max_mask_to_box=25, report=None,
 ):
     """Return specimen polygons, the U-Net prediction, and accepted box coordinates.
 
@@ -1370,6 +1370,13 @@ def predict_with_box_prompts(
     mask is retained, and overlapping duplicates are suppressed by mask IoU.
     Each result uses the largest connected polygon so it can be edited and
     measured as one specimen. The whole image is encoded in SAM once.
+
+    A mask more than ``max_mask_to_box`` times the area of its prompt box is
+    dropped: a specimen fills roughly its box, while SAM given a box around a
+    speck of noise can return a large stretch of background instead. 25 allows
+    a mask five times wider and taller than its box, for specimens of which the
+    U-Net found only the middle. If ``report`` is a dict, the number of masks
+    dropped this way is stored in it as ``"oversized_masks_dropped"``.
     """
     from rasterio.features import shapes
     from rasterio.transform import Affine
@@ -1380,6 +1387,8 @@ def predict_with_box_prompts(
     height, width = components.shape
     regions = [r for r in regionprops(components) if r.area >= min_grain_area]
     if not regions:
+        if report is not None:
+            report["oversized_masks_dropped"] = 0
         return [], prediction, np.empty((0, 4), dtype=np.float32)
 
     predictor = SAM2ImagePredictor(sam)
@@ -1388,6 +1397,7 @@ def predict_with_box_prompts(
     # so the steps below work on a few thousand pixels instead of the whole
     # image per specimen. The results are the same as with full-size masks.
     proposals = []
+    oversized = 0
     for region in regions:
         y0, x0, y1, x1 = region.bbox
         box = np.array([
@@ -1399,8 +1409,14 @@ def predict_with_box_prompts(
         index = int(np.argmax(scores))
         crop, corner = _crop_to_mask(masks[index])
         area = int(np.count_nonzero(crop)) if crop is not None else 0
+        box_area = (box[2] - box[0] + 1) * (box[3] - box[1] + 1)
+        if area > max_mask_to_box * box_area:
+            oversized += 1
+            continue
         if area and area >= min_area:
             proposals.append((float(scores[index]), crop, corner, area, box))
+    if report is not None:
+        report["oversized_masks_dropped"] = oversized
 
     kept = []
     for proposal in sorted(proposals, key=lambda entry: entry[0], reverse=True):
