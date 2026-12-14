@@ -25,6 +25,8 @@ dependencies:
       - torch
       - torchvision
       - SAM-2 @ git+https://github.com/facebookresearch/sam2.git
+      - gradio>=6,<7
+      - pywebview
       - PyQt5
       - charset-normalizer
       - jupyterlab

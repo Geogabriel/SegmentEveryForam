@@ -14,6 +14,17 @@ point, see the
 
 ### Added
 
+- Desktop launcher. `desktop_app.py` starts the browser app on this computer
+  (GPU or CPU) and opens it in its own window with pywebview, or in the web
+  browser without it; closing the window stops the app. Export saves to the
+  Downloads folder, external links open in the browser, the light/dark
+  choice is kept, Gradio's usage statistics are off, and a log is written
+  to `~/.cache/segmenteveryforam/desktop_app.log`.
+  `tools/make_desktop_shortcut.py` puts a double-click shortcut with the new
+  app icon on the desktop: a Windows shortcut (activating the Conda
+  environment, starting without a console), a macOS `.command` file or a
+  Linux `.desktop` entry. `gradio` and `pywebview` are added to the
+  environment files and `requirements.txt`.
 - The browser prototype runs without a GPU. It uses a CUDA GPU when PyTorch
   can see one (SAM 2.1 Large), and otherwise the CPU with SAM 2.1 Tiny. On
   example 3 on a 14-thread laptop CPU, segmentation took 16.7 s with Tiny
