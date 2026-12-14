@@ -951,3 +951,36 @@ class TestOversizedMasks(unittest.TestCase):
         specimen[disk((200, 200), 60)] = True  # SAM outlines all of it: 4 times wider than the box
         polygons, report = self.run_prompts(interiors, [specimen])
         self.assertEqual(len(polygons), 1)
+
+
+class TestReusedPredictor(unittest.TestCase):
+
+    def test_an_already_encoded_predictor_is_not_encoded_again(self):
+        import segmenteveryforam.segmenteveryforam as module
+        from skimage.draw import disk
+        interiors = np.zeros((200, 200), bool)
+        interiors[disk((100, 100), 30)] = True
+        specimen = np.zeros_like(interiors)
+        specimen[disk((100, 100), 34)] = True
+
+        class Predictor:
+            _is_image_set = True
+            encodings = 0
+
+            def set_image(self, image):
+                Predictor.encodings += 1
+
+            def predict(self, box, multimask_output):
+                return np.stack([specimen] * 3).astype(np.float32), np.array([0.9, 0.5, 0.1]), None
+
+        def prediction(image, model, I=256):
+            out = np.zeros((200, 200, 3), np.float32)
+            out[:, :, 1] = interiors
+            return out
+
+        with unittest.mock.patch.object(module, 'predict_image', prediction), \
+                unittest.mock.patch.object(module, 'SAM2ImagePredictor', side_effect=AssertionError):
+            polygons, _, _ = module.predict_with_box_prompts(
+                np.zeros((200, 200, 3), np.uint8), None, None, predictor=Predictor())
+        self.assertEqual(len(polygons), 1)
+        self.assertEqual(Predictor.encodings, 0)

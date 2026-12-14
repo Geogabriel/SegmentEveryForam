@@ -1362,7 +1362,7 @@ def _overlap(first, first_corner, second, second_corner):
 
 def predict_with_box_prompts(
     image, model, sam, *, min_grain_area=50, min_area=400, box_padding=4,
-    duplicate_iou=0.7, max_mask_to_box=25, report=None,
+    duplicate_iou=0.7, max_mask_to_box=25, report=None, predictor=None,
 ):
     """Return specimen polygons, the U-Net prediction, and accepted box coordinates.
 
@@ -1377,6 +1377,10 @@ def predict_with_box_prompts(
     a mask five times wider and taller than its box, for specimens of which the
     U-Net found only the middle. If ``report`` is a dict, the number of masks
     dropped this way is stored in it as ``"oversized_masks_dropped"``.
+
+    ``predictor`` may be a ``SAM2ImagePredictor`` for ``sam`` to use instead of
+    a new one. If it has not encoded ``image`` yet, it does so here, so the
+    caller can keep it, already encoded, for later prompts on the same image.
     """
     from rasterio.features import shapes
     from rasterio.transform import Affine
@@ -1391,8 +1395,10 @@ def predict_with_box_prompts(
             report["oversized_masks_dropped"] = 0
         return [], prediction, np.empty((0, 4), dtype=np.float32)
 
-    predictor = SAM2ImagePredictor(sam)
-    predictor.set_image(image)
+    if predictor is None:
+        predictor = SAM2ImagePredictor(sam)
+    if not getattr(predictor, "_is_image_set", False):
+        predictor.set_image(image)
     # Each mask is kept as the crop around its pixels, with the crop's corner,
     # so the steps below work on a few thousand pixels instead of the whole
     # image per specimen. The results are the same as with full-size masks.

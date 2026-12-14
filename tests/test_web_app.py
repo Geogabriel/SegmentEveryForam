@@ -1,6 +1,8 @@
 ''' Tests for the web app's review edits that don't need the models. '''
 import types
+import os
 import unittest
+import unittest.mock
 
 import numpy as np
 import pytest
@@ -700,7 +702,7 @@ class TestTiming(unittest.TestCase):
         from pathlib import Path
         from PIL import Image
         found = [shapely.Point(50, 50).buffer(20)]
-        timing = {'device': 'Test GPU', 'model_loading_s': 4.0, 'unet_and_sam_s': 6.5, 'gpu_step_s': 10.5,
+        timing = {'device': 'Test GPU', 'model_loading_s': 4.0, 'unet_and_sam_s': 6.5, 'detection_s': 10.5,
                   'megapixels': 0.0}
         originals = web_app.detect_specimens, web_app.sam_outline
         web_app.detect_specimens = lambda image: (found, np.zeros((100, 120), np.uint8),
@@ -718,7 +720,9 @@ class TestTiming(unittest.TestCase):
                 log = json.loads(Path(files[-1]).read_text())
         finally:
             web_app.detect_specimens, web_app.sam_outline = originals
-        self.assertEqual(log['segmentation']['gpu_timing']['gpu_step_s'], 10.5)
+        # Away from the Space the timing block has neutral names.
+        self.assertEqual(log['segmentation']['detection_timing']['detection_s'], 10.5)
+        self.assertNotIn('gpu_timing', log['segmentation'])
         self.assertIn('seconds', log['segmentation'])
         prompts = log['review']['sam_prompt_timing']
         self.assertEqual(prompts['prompts'], 1)
@@ -1051,5 +1055,101 @@ class TestSegmentReportsOversized(unittest.TestCase):
         self.assertIn('Specimen 5 is more than 10 times the median specimen area', status)
         segmentation = session['provenance']['segmentation']
         self.assertEqual(segmentation['oversized_masks_dropped'], 1)
-        self.assertNotIn('oversized_masks_dropped', segmentation['gpu_timing'])
+        self.assertNotIn('oversized_masks_dropped', segmentation['detection_timing'])
         web_app.clear_session(session)
+
+
+class TestCpuMode(unittest.TestCase):
+    """Device and SAM size choice, and keeping SAM's image encoding between clicks."""
+
+    def tearDown(self):
+        web_app.device.cache_clear()
+        web_app.sam_size.cache_clear()
+        web_app._ENCODED.clear()
+
+    def test_tiny_on_a_cpu_and_large_on_a_gpu(self):
+        with unittest.mock.patch.object(web_app, 'device', return_value='cpu'), \
+                unittest.mock.patch.dict(os.environ, {'SEF_SAM_SIZE': ''}):
+            web_app.sam_size.cache_clear()
+            self.assertEqual(web_app.sam_size(), 'tiny')
+        with unittest.mock.patch.object(web_app, 'device', return_value='cuda'), \
+                unittest.mock.patch.dict(os.environ, {'SEF_SAM_SIZE': ''}):
+            web_app.sam_size.cache_clear()
+            self.assertEqual(web_app.sam_size(), 'large')
+
+    def test_sef_sam_size_overrides_the_default(self):
+        with unittest.mock.patch.object(web_app, 'device', return_value='cpu'):
+            for value, size in (('Large', 'large'), ('base+', 'base_plus'), ('small', 'small')):
+                with unittest.mock.patch.dict(os.environ, {'SEF_SAM_SIZE': value}):
+                    web_app.sam_size.cache_clear()
+                    self.assertEqual(web_app.sam_size(), size)
+            with unittest.mock.patch.dict(os.environ, {'SEF_SAM_SIZE': 'huge'}):
+                web_app.sam_size.cache_clear()
+                with self.assertRaises(gr.Error):
+                    web_app.sam_size()
+
+    def test_every_sam_size_has_a_checkpoint_url_and_config(self):
+        for size, (name, url, config) in web_app.SAM_SIZES.items():
+            self.assertTrue(url.endswith('/' + name) and url.startswith('https://huggingface.co/facebook/'))
+            self.assertTrue(config.startswith('configs/sam2.1/sam2.1_hiera_') and config.endswith('.yaml'))
+        self.assertEqual(web_app.SAM_SIZES['large'][1], web_app.SAM_URL)
+        self.assertEqual(web_app.SAM_SIZES['large'][2], web_app.SAM_CONFIG)
+
+    def fake_predictor_class(self, calls):
+        class FakePredictor:
+            def __init__(self, sam):
+                self._is_image_set = False
+
+            def set_image(self, image):
+                calls.append(image.shape)
+                self._is_image_set = True
+        return FakePredictor
+
+    def test_the_encoding_is_kept_for_the_next_click(self):
+        calls = []
+        image = np.zeros((40, 50, 3), np.uint8)
+        with unittest.mock.patch('sam2.sam2_image_predictor.SAM2ImagePredictor', self.fake_predictor_class(calls)), \
+                unittest.mock.patch.object(web_app, 'sam_model', return_value=None), \
+                unittest.mock.patch.object(web_app, 'ON_SPACE', False):
+            first = web_app.encoded_predictor(image)
+            second = web_app.encoded_predictor(image.copy())  # same pixels
+            self.assertIs(first, second)
+            self.assertEqual(len(calls), 1)
+            other = np.ones((40, 50, 3), np.uint8)
+            self.assertIsNot(web_app.encoded_predictor(other), first)  # a new image is encoded
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(len(web_app._ENCODED), 1)  # only the latest image is kept
+
+    def test_a_detection_that_stopped_before_encoding_is_encoded_on_the_next_click(self):
+        calls = []
+        image = np.zeros((40, 50, 3), np.uint8)
+        with unittest.mock.patch('sam2.sam2_image_predictor.SAM2ImagePredictor', self.fake_predictor_class(calls)), \
+                unittest.mock.patch.object(web_app, 'sam_model', return_value=None), \
+                unittest.mock.patch.object(web_app, 'ON_SPACE', False):
+            web_app.encoded_predictor(image, encode=False)
+            self.assertEqual(calls, [])
+            self.assertTrue(web_app.encoded_predictor(image)._is_image_set)
+            self.assertEqual(len(calls), 1)
+
+    def test_nothing_is_kept_on_the_space(self):
+        calls = []
+        image = np.zeros((40, 50, 3), np.uint8)
+        with unittest.mock.patch('sam2.sam2_image_predictor.SAM2ImagePredictor', self.fake_predictor_class(calls)), \
+                unittest.mock.patch.object(web_app, 'sam_model', return_value=None), \
+                unittest.mock.patch.object(web_app, 'ON_SPACE', True):
+            web_app.encoded_predictor(image)
+            web_app.encoded_predictor(image)
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(web_app._ENCODED, {})
+
+
+
+def test_the_space_keeps_the_gpu_timing_names():
+    import importlib
+    import os
+    import unittest.mock
+    with unittest.mock.patch.dict(os.environ, {'SPACE_ID': 'Geogabriel/SegmentEveryForam'}):
+        space = importlib.reload(web_app)
+        assert (space.TIMING_KEY, space.STEP_SECONDS) == ('gpu_timing', 'gpu_step_s')
+    local = importlib.reload(web_app)
+    assert (local.TIMING_KEY, local.STEP_SECONDS) == ('detection_timing', 'detection_s')
