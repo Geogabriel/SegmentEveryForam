@@ -12,6 +12,8 @@ point, see the
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-14
+
 ### Added
 
 - One-click installers: `installer/install_SEF.bat` (Windows, double-click)
@@ -499,7 +501,8 @@ First release of SegmentEveryForam.
 - The Segmenteverygrain JOSS paper sources (`paper/`) and the workflow that
   built them. The paper is cited in the README and `CITATION.cff`.
 
-[Unreleased]: https://github.com/Geogabriel/SegmentEveryForam/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/Geogabriel/SegmentEveryForam/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/Geogabriel/SegmentEveryForam/releases/tag/v0.6.0
 [0.5.0]: https://github.com/Geogabriel/SegmentEveryForam/releases/tag/v0.5.0
 [0.4.0]: https://github.com/Geogabriel/SegmentEveryForam/releases/tag/v0.4.0
 [0.3.1]: https://github.com/Geogabriel/SegmentEveryForam/releases/tag/v0.3.1
