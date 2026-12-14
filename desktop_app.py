@@ -153,7 +153,9 @@ def main():
                 "Starting on this computer&hellip;", "SegmentEveryForam could not start.").replace(
                 "The first start can take a minute; later starts are quicker.", f"Details are in {LOG}"))
 
-    icon = ROOT / "docs" / "source" / "_static" / "images" / "sef_icon.png"
+    # Windows (.NET) takes only .ico files for a window icon; a .png stops the program there.
+    icon = ROOT / "docs" / "source" / "_static" / "images" / (
+        "sef_icon.ico" if sys.platform == "win32" else "sef_icon.png")
     storage = CACHE / "window"  # keeps the light/dark choice between sessions
     logging.info("Opening the window")
     try:

@@ -93,3 +93,20 @@ def test_without_a_window_the_app_opens_in_the_browser(monkeypatch, tmp_path):
     desktop_app.main()
     assert len(opened) == 1 and opened[0].startswith("http://127.0.0.1:")
     assert fake.settings["ALLOW_DOWNLOADS"] is True
+
+
+def test_the_window_icon_is_an_ico_on_windows(monkeypatch, tmp_path):
+    import types
+    from PIL import Image
+    seen = {}
+    monkeypatch.setattr(desktop_app, "CACHE", tmp_path)
+    monkeypatch.setattr(desktop_app, "LOG", tmp_path / "desktop_app.log")
+    monkeypatch.setattr(desktop_app, "start_app", lambda port: None)
+    monkeypatch.setattr(desktop_app.sys, "platform", "win32")
+    fake = types.SimpleNamespace(settings={}, create_window=lambda *a, **k: object(),
+                                 start=lambda *a, **k: seen.update(k))
+    monkeypatch.setitem(sys.modules, "webview", fake)
+    desktop_app.main()
+    assert seen["icon"].endswith("sef_icon.ico")
+    with Image.open(seen["icon"]) as icon:  # a real, multi-size Windows icon
+        assert icon.format == "ICO" and (256, 256) in icon.info["sizes"]
