@@ -12,6 +12,7 @@ MAMBA="$SEF_HOME/micromamba"
 ENV="$SEF_HOME/env"
 REPO="$SEF_HOME/SegmentEveryForam"
 REPO_URL="${SEF_REPO_URL:-https://github.com/Geogabriel/SegmentEveryForam.git}"
+SEF_BRANCH="${SEF_BRANCH:-main}"
 
 echo
 echo "  SegmentEveryForam installer"
@@ -42,7 +43,7 @@ if [ -d "$REPO/.git" ]; then
   "$MAMBA" run -p "$ENV" git -C "$REPO" pull --ff-only
 else
   echo "=== Downloading SegmentEveryForam"
-  "$MAMBA" run -p "$ENV" git clone --depth 1 "$REPO_URL" "$REPO"
+  "$MAMBA" run -p "$ENV" git clone --depth 1 --branch "$SEF_BRANCH" "$REPO_URL" "$REPO"
 fi
 
 "$MAMBA" run -p "$ENV" python "$REPO/tools/install_app.py"

@@ -12,6 +12,7 @@ set "MAMBA=%SEF_HOME%\micromamba.exe"
 set "ENV=%SEF_HOME%\env"
 set "REPO=%SEF_HOME%\SegmentEveryForam"
 set "REPO_URL=https://github.com/Geogabriel/SegmentEveryForam.git"
+if not defined SEF_BRANCH set "SEF_BRANCH=main"
 
 echo.
 echo   SegmentEveryForam installer
@@ -37,7 +38,7 @@ if exist "%REPO%\.git" (
   "%MAMBA%" run -p "%ENV%" git -C "%REPO%" pull --ff-only
 ) else (
   echo === Downloading SegmentEveryForam
-  "%MAMBA%" run -p "%ENV%" git clone --depth 1 "%REPO_URL%" "%REPO%"
+  "%MAMBA%" run -p "%ENV%" git clone --depth 1 --branch "%SEF_BRANCH%" "%REPO_URL%" "%REPO%"
 )
 if errorlevel 1 goto failed
 
