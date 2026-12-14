@@ -51,11 +51,10 @@ def main():
     from sam2.sam2_image_predictor import SAM2ImagePredictor
 
     import segmenteveryforam as sef
-    import web_app
 
     if args.threads:
         torch.set_num_threads(args.threads)
-    unet_path, _ = checkpoints(web_app)
+    unet_path = unet_checkpoint()
     with keras.device("cpu"):
         unet = sef.load_unet(unet_path)
 
@@ -121,12 +120,23 @@ def main():
     print(json.dumps(results))
 
 
-def checkpoints(web_app):
-    """The U-Net checkpoint path, downloaded like the web app does it, without its GPU check."""
+def unet_checkpoint():
+    """The U-Net checkpoint, downloaded from the address the web app uses (read from
+    web_app.py, so this script does not need Gradio installed)."""
+    import re
+    from urllib.request import urlretrieve
+    from zipfile import is_zipfile
+
+    url = re.search(r'^UNET_URL\s*=\s*"([^"]+)"', (ROOT / "web_app.py").read_text(encoding="utf-8"), re.M).group(1)
     directory = Path(os.environ.get("SEF_MODEL_DIR", Path.home() / ".cache" / "segmenteveryforam"))
     directory.mkdir(parents=True, exist_ok=True)
-    from zipfile import is_zipfile
-    return web_app.checkpoint(directory, "best_val_loss.keras", web_app.UNET_URL, is_zipfile), None
+    path = directory / "best_val_loss.keras"
+    if not is_zipfile(path):
+        print("Downloading the U-Net ...", flush=True)
+        pending = path.with_suffix(".part")
+        urlretrieve(url, pending)
+        pending.replace(path)
+    return path
 
 
 def cpu_name():
