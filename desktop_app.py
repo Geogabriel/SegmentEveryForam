@@ -80,6 +80,33 @@ def start_app(port):
     return app
 
 
+def warm_up():
+    """Load the models and run each once on a small blank image, in the background.
+
+    The first segmentation after starting otherwise also waits for the models to
+    load and for PyTorch to warm up (44 s instead of 17 s on example 3 on a laptop
+    CPU). The models stay loaded, so this is done once per start.
+    """
+    try:
+        import keras
+        import numpy as np
+        from sam2.sam2_image_predictor import SAM2ImagePredictor
+
+        import segmenteveryforam as sef
+        import web_app
+
+        started = time.perf_counter()
+        unet, sam = web_app.models()
+        blank = np.zeros((256, 256, 3), np.uint8)
+        with keras.device(web_app.device()):
+            sef.predict_image(blank, unet, I=256)
+        SAM2ImagePredictor(sam).set_image(blank)
+        logging.info("Models ready (%s, SAM 2.1 %s) after %.0f s", web_app.device(), web_app.sam_size(),
+                     time.perf_counter() - started)
+    except Exception:  # noqa: BLE001 - the app loads the models itself on first use
+        logging.exception("Warming up the models failed; they will load on the first segmentation")
+
+
 def open_in_browser(url):
     """Open the app in the default web browser and keep it running until Ctrl+C."""
     if not wait_until_up(url):
@@ -124,6 +151,8 @@ def main():
         except Exception:  # noqa: BLE001 - shown in the window and the log
             logging.exception("The app did not start")
             started["error"] = True
+            return
+        warm_up()  # while the user picks an image
 
     threading.Thread(target=run, daemon=True).start()
 

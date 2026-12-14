@@ -82,6 +82,7 @@ def test_without_a_window_the_app_opens_in_the_browser(monkeypatch, tmp_path):
     monkeypatch.setattr(desktop_app, "CACHE", tmp_path)
     monkeypatch.setattr(desktop_app, "LOG", tmp_path / "desktop_app.log")
     monkeypatch.setattr(desktop_app, "start_app", lambda port: None)
+    monkeypatch.setattr(desktop_app, "warm_up", lambda: None)  # no real models in the background
     monkeypatch.setattr(desktop_app, "wait_until_up", lambda url, **kwargs: True)
     monkeypatch.setattr(desktop_app.webbrowser, "open", opened.append)
     monkeypatch.setattr(desktop_app.time, "sleep", lambda seconds: (_ for _ in ()).throw(KeyboardInterrupt))
@@ -102,6 +103,7 @@ def test_the_window_icon_is_an_ico_on_windows(monkeypatch, tmp_path):
     monkeypatch.setattr(desktop_app, "CACHE", tmp_path)
     monkeypatch.setattr(desktop_app, "LOG", tmp_path / "desktop_app.log")
     monkeypatch.setattr(desktop_app, "start_app", lambda port: None)
+    monkeypatch.setattr(desktop_app, "warm_up", lambda: None)  # no real models in the background
     monkeypatch.setattr(desktop_app.sys, "platform", "win32")
     fake = types.SimpleNamespace(settings={}, create_window=lambda *a, **k: object(),
                                  start=lambda *a, **k: seen.update(k))
@@ -110,3 +112,55 @@ def test_the_window_icon_is_an_ico_on_windows(monkeypatch, tmp_path):
     assert seen["icon"].endswith("sef_icon.ico")
     with Image.open(seen["icon"]) as icon:  # a real, multi-size Windows icon
         assert icon.format == "ICO" and (256, 256) in icon.info["sizes"]
+
+
+def test_warm_up_loads_the_models_once_and_runs_them(monkeypatch, tmp_path):
+    import numpy as np
+    import web_app
+    calls = []
+
+    class Predictor:
+        def __init__(self, sam):
+            calls.append("sam predictor")
+
+        def set_image(self, image):
+            calls.append(("encode", image.shape))
+
+    monkeypatch.setattr(web_app, "models", lambda: (calls.append("models") or "unet", "sam"))
+    monkeypatch.setattr(web_app, "device", lambda: "cpu")
+    monkeypatch.setattr(web_app, "sam_size", lambda: "tiny")
+    import segmenteveryforam as sef
+    monkeypatch.setattr(sef, "predict_image", lambda image, model, I: calls.append(("unet", image.shape, model)))
+    monkeypatch.setattr("sam2.sam2_image_predictor.SAM2ImagePredictor", Predictor)
+    desktop_app.warm_up()
+    assert calls == ["models", ("unet", (256, 256, 3), "unet"), "sam predictor", ("encode", (256, 256, 3))]
+
+
+def test_a_failed_warm_up_does_not_stop_the_app(monkeypatch, caplog):
+    import web_app
+    monkeypatch.setattr(web_app, "models", lambda: (_ for _ in ()).throw(RuntimeError("no checkpoint")))
+    with caplog.at_level("ERROR"):
+        desktop_app.warm_up()  # no exception
+    assert "Warming up the models failed" in caplog.text
+
+
+def test_models_are_built_once_when_two_threads_ask(monkeypatch):
+    import threading
+    import time
+    import web_app
+    built = []
+
+    def slow_unet():
+        built.append("unet")
+        time.sleep(0.2)
+        return "unet"
+    web_app.unet_model.cache_clear()
+    web_app.sam_model.cache_clear()
+    monkeypatch.setattr(web_app, "unet_model", web_app.lru_cache(maxsize=1)(slow_unet))
+    monkeypatch.setattr(web_app, "sam_model", web_app.lru_cache(maxsize=1)(lambda: "sam"))
+    threads = [threading.Thread(target=web_app.models) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert built == ["unet"]

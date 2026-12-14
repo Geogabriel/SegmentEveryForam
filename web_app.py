@@ -175,9 +175,13 @@ def unet_model():
         return sef.load_unet(unet_path)
 
 
+_MODEL_LOCK = __import__("threading").Lock()
+
+
 def models():
-    """The U-Net and SAM, on the device in use."""
-    return unet_model(), sam_model()
+    """The U-Net and SAM, on the device in use (built once, even when two threads ask at once)."""
+    with _MODEL_LOCK:
+        return unet_model(), sam_model()
 
 
 # Away from the Space, the app keeps SAM's encoding of the current image, so each

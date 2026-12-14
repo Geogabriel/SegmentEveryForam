@@ -19,7 +19,11 @@ point, see the
   browser without it; closing the window stops the app. Export saves to the
   Downloads folder, external links open in the browser, the light/dark
   choice is kept, Gradio's usage statistics are off, and a log is written
-  to `~/.cache/segmenteveryforam/desktop_app.log`.
+  to `~/.cache/segmenteveryforam/desktop_app.log`. While the window is open,
+  the models load and warm up in the background, so the first segmentation
+  takes about as long as later ones (on example 3 on a laptop CPU, the first
+  run took 44 s before and later runs 17 s). The web app builds the models
+  only once even when two threads ask for them at the same time.
   `tools/make_desktop_shortcut.py` puts a double-click shortcut with the new
   app icon on the desktop: a Windows shortcut (activating the Conda
   environment, starting without a console), a macOS `.command` file or a
