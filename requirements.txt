@@ -21,4 +21,7 @@ torch
 torchvision
 # Meta's SAM 2 from GitHub; the PyPI package named "sam2" is a third-party copy.
 SAM-2 @ git+https://github.com/facebookresearch/sam2.git
+# The browser app and its desktop window.
+gradio>=6,<7
+pywebview
 jupyterlab
