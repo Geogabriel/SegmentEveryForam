@@ -123,11 +123,14 @@ def main():
 def unet_checkpoint():
     """The U-Net checkpoint, downloaded from the address the web app uses (read from
     web_app.py, so this script does not need Gradio installed)."""
-    import re
     from urllib.request import urlretrieve
     from zipfile import is_zipfile
 
-    url = re.search(r'^UNET_URL\s*=\s*"([^"]+)"', (ROOT / "web_app.py").read_text(encoding="utf-8"), re.M).group(1)
+    import ast
+
+    tree = ast.parse((ROOT / "web_app.py").read_text(encoding="utf-8"))
+    url = next(ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign)
+               and any(getattr(target, "id", None) == "UNET_URL" for target in node.targets))
     directory = Path(os.environ.get("SEF_MODEL_DIR", Path.home() / ".cache" / "segmenteveryforam"))
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "best_val_loss.keras"
