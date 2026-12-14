@@ -14,6 +14,17 @@ point, see the
 
 ### Added
 
+- One-click installers: `installer/install_SEF.bat` (Windows, double-click)
+  and `installer/install_SEF.sh` (macOS and Linux). Without administrator
+  rights or an existing Python, they install micromamba, a private Python
+  3.10 environment with git, and SEF (cloned from GitHub), then run
+  `tools/install_app.py`: PyTorch (the CUDA build when `nvidia-smi` finds an
+  NVIDIA GPU, the CPU build otherwise, the standard build on macOS;
+  `SEF_TORCH_INDEX` overrides it), the app's packages without TensorFlow
+  (only the training functions use it), SAM 2, SEF, the model checkpoints,
+  and the desktop shortcut. Running an installer again continues an
+  interrupted installation or updates SEF. The shortcut maker sets the DLL
+  folders of a Conda-style environment that has no conda to activate it.
 - Desktop launcher. `desktop_app.py` starts the browser app on this computer
   (GPU or CPU) and opens it in its own window with pywebview, or in the web
   browser without it; closing the window stops the app. Export saves to the
