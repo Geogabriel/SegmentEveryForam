@@ -102,6 +102,15 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", handlers=handlers, force=True)
     if sys.stdout is None:  # keep the app's own messages too, for troubleshooting
         sys.stdout = sys.stderr = open(LOG, "a", encoding="utf-8", buffering=1)
+    # Started from the shortcut there is no console, so every error, and even a
+    # crash inside a library, must end up in the log.
+    import faulthandler
+    faulthandler.enable(open(LOG, "a", encoding="utf-8"), all_threads=True)
+    sys.excepthook = lambda kind, error, trace: logging.critical(
+        "Stopped by an error", exc_info=(kind, error, trace))
+    threading.excepthook = lambda args: logging.critical(
+        "Stopped by an error in a background thread", exc_info=(args.exc_type, args.exc_value, args.exc_traceback))
+    logging.info("Python %s at %s", sys.version.split()[0], sys.executable)
 
     port = free_port()
     url = f"http://127.0.0.1:{port}/"
@@ -111,6 +120,7 @@ def main():
     def run():
         try:
             started["app"] = start_app(port)
+            logging.info("The app is running")
         except Exception:  # noqa: BLE001 - shown in the window and the log
             logging.exception("The app did not start")
             started["error"] = True
@@ -119,7 +129,9 @@ def main():
 
     try:
         import webview
-    except ImportError:
+        logging.info("pywebview %s loaded", getattr(webview, "__version__", ""))
+    except Exception:  # noqa: BLE001 - not installed, or its Windows parts (pythonnet, WebView2) failed
+        logging.exception("pywebview could not be loaded")
         webview = None
 
     if webview is None:
@@ -134,6 +146,7 @@ def main():
 
     def load_when_ready():
         if wait_until_up(url) and not started.get("error"):
+            logging.info("The app is up; showing it in the window")
             window.load_url(url)
         else:
             window.load_html(STARTING_PAGE.replace(
@@ -142,6 +155,7 @@ def main():
 
     icon = ROOT / "docs" / "source" / "_static" / "images" / "sef_icon.png"
     storage = CACHE / "window"  # keeps the light/dark choice between sessions
+    logging.info("Opening the window")
     try:
         webview.start(load_when_ready, private_mode=False, storage_path=str(storage),
                       icon=str(icon) if icon.is_file() else None)
