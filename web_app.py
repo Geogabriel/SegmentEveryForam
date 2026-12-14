@@ -1,4 +1,4 @@
-"""Run the SegmentEveryForam browser interface on a GPU workstation."""
+"""Run the SegmentEveryForam browser interface, on a GPU or on the CPU of any computer."""
 
 import hashlib
 import json
@@ -54,6 +54,17 @@ SAM_URL = (
     "sam2.1_hiera_large.pt"
 )
 SAM_CONFIG = "configs/sam2.1/sam2.1_hiera_l.yaml"
+# SAM 2.1 sizes the app can use: checkpoint file, download address and config.
+# Large runs on a GPU. On a CPU, Tiny is the default: on example 3 it found the
+# same 36 specimens as Large (median outline IoU 0.987) and detection took 16.7 s
+# instead of 27.4 s on a 14-thread laptop. Set SEF_SAM_SIZE to choose another.
+SAM_SIZES = {
+    size: (f"sam2.1_hiera_{name}.pt",
+           f"https://huggingface.co/facebook/sam2.1-hiera-{repo}/resolve/main/sam2.1_hiera_{name}.pt",
+           f"configs/sam2.1/sam2.1_hiera_{config}.yaml")
+    for size, name, repo, config in (("large", "large", "large", "l"), ("base_plus", "base_plus", "base-plus", "b+"),
+                                     ("small", "small", "small", "s"), ("tiny", "tiny", "tiny", "t"))
+}
 COLORS = [(74, 222, 167), (255, 172, 80), (115, 173, 255), (234, 151, 226)]
 REVIEW = "Inspect masks"
 ADD = "Add a missed specimen"
@@ -106,50 +117,97 @@ MODEL_INFO = {}
 
 
 @lru_cache(maxsize=1)
-def checkpoints():
-    """Download the U-Net and SAM 2.1 checkpoints once and record their checksums."""
+def device():
+    """ "cuda" on a Hugging Face Space or when PyTorch can see a CUDA GPU, otherwise "cpu"."""
+    if ON_SPACE:
+        return "cuda"
     import torch
 
-    if not ON_SPACE and not torch.cuda.is_available():
-        raise gr.Error("Run the app in an environment where PyTorch can access a CUDA GPU.")
+    return "cuda" if torch.cuda.is_available() else "cpu"
 
+
+@lru_cache(maxsize=1)
+def sam_size():
+    """The SAM 2.1 size in use: SEF_SAM_SIZE if set, else Large on a GPU and Tiny on a CPU."""
+    size = os.environ.get("SEF_SAM_SIZE", "").strip().lower().replace("+", "_plus") or (
+        "large" if device() == "cuda" else "tiny")
+    if size not in SAM_SIZES:
+        raise gr.Error(f"SEF_SAM_SIZE must be one of {', '.join(SAM_SIZES)}, not {size!r}.")
+    return size
+
+
+@lru_cache(maxsize=1)
+def checkpoints():
+    """Download the U-Net and SAM 2.1 checkpoints once and record their checksums."""
     import segmenteveryforam as sef
 
     directory = Path(os.environ.get("SEF_MODEL_DIR", Path.home() / ".cache" / "segmenteveryforam"))
     directory.mkdir(parents=True, exist_ok=True)
+    name, url, config = SAM_SIZES[sam_size()]
     unet_path = checkpoint(directory, "best_val_loss.keras", UNET_URL, is_zipfile)
-    sam_path = checkpoint(directory, "sam2.1_hiera_large.pt", SAM_URL, is_zipfile)
+    sam_path = checkpoint(directory, name, url, is_zipfile)
     MODEL_INFO.update(
         unet={**sef.describe_file(unet_path), "url": UNET_URL},
-        sam={**sef.describe_file(sam_path), "url": SAM_URL, "config": SAM_CONFIG},
+        sam={**sef.describe_file(sam_path), "url": url, "config": config, "size": sam_size()},
+        device=device(),
     )
     return unet_path, sam_path
 
 
 @lru_cache(maxsize=1)
 def sam_model():
-    """SAM 2.1 Large on CUDA. On a ZeroGPU Space, call it only inside a GPU function."""
+    """SAM 2.1 on the device in use. On a ZeroGPU Space, call it only inside a GPU function."""
     from sam2.build_sam import build_sam2
 
     _, sam_path = checkpoints()
-    return build_sam2(SAM_CONFIG, str(sam_path), device="cuda")
+    return build_sam2(SAM_SIZES[sam_size()][2], str(sam_path), device=device())
 
 
 @lru_cache(maxsize=1)
 def unet_model():
-    """The U-Net, built on CUDA. On a ZeroGPU Space, call it only inside a GPU function."""
+    """The U-Net, on the device in use. On a ZeroGPU Space, call it only inside a GPU function."""
     import keras
 
     import segmenteveryforam as sef
 
     unet_path, _ = checkpoints()
-    with keras.device("cuda"):
+    with keras.device(device()):
         return sef.load_unet(unet_path)
 
 
 def models():
-    """The U-Net and SAM, both on CUDA."""
+    """The U-Net and SAM, on the device in use."""
     return unet_model(), sam_model()
+
+
+# Away from the Space, the app keeps SAM's encoding of the current image, so each
+# click asks SAM only for a mask (about 0.05 s on a laptop CPU with Tiny) instead
+# of encoding the whole image again (1.4 s with Tiny, 8 s with Large). On a
+# ZeroGPU Space each GPU call runs in a fresh worker, so nothing can be kept.
+_ENCODED = {}
+
+
+def image_key(image):
+    return hashlib.sha1(np.ascontiguousarray(image).data).hexdigest()
+
+
+def encoded_predictor(image, encode=True):
+    """A SAM predictor holding the image's encoding, kept for the next click when possible."""
+    from sam2.sam2_image_predictor import SAM2ImagePredictor
+
+    key = image_key(image) if not ON_SPACE else None
+    if key is not None and key in _ENCODED:
+        predictor = _ENCODED[key]
+        if encode and not getattr(predictor, "_is_image_set", False):
+            predictor.set_image(image)  # a detection that stopped before encoding
+        return predictor
+    predictor = SAM2ImagePredictor(sam_model())
+    if encode:
+        predictor.set_image(image)
+    if key is not None:
+        _ENCODED.clear()  # keep only the latest image
+        _ENCODED[key] = predictor
+    return predictor
 
 
 # GPU time reserved per step on ZeroGPU, set from measurements on the Space
@@ -180,13 +238,14 @@ def detect_specimens(image):
     started = time.perf_counter()
     unet, sam = models()
     loaded = time.perf_counter()
-    with keras.device("cuda"):  # Keras puts the U-Net's inputs on the GPU
+    with keras.device(device()):  # Keras puts the U-Net's inputs on the same device
         report = {}
-        found, prediction, boxes = sef.predict_with_box_prompts(image, unet, sam, report=report)
+        found, prediction, boxes = sef.predict_with_box_prompts(
+            image, unet, sam, report=report, predictor=encoded_predictor(image, encode=False))
     prediction = (np.clip(prediction, 0, 1) * 255).astype(np.uint8)  # 8-bit saves memory
     finished = time.perf_counter()
     # Time spent inside the GPU step, to size the ZeroGPU durations requested above.
-    timing = {"device": gpu_name(), "model_loading_s": round(loaded - started, 2),
+    timing = {"device": gpu_name(), "sam_size": sam_size(), "model_loading_s": round(loaded - started, 2),
               "unet_and_sam_s": round(finished - loaded, 2), "gpu_step_s": round(finished - started, 2),
               "megapixels": round(image.shape[0] * image.shape[1] / 1e6, 1),
               "oversized_masks_dropped": report.get("oversized_masks_dropped", 0)}
@@ -224,12 +283,9 @@ def prompt_timing(session):
 @gpu(duration=PROMPT_SECONDS)
 def sam_box_outline(image, box):
     """Ask SAM for the outline of the specimen inside a box (x0, y0, x1, y1)."""
-    from sam2.sam2_image_predictor import SAM2ImagePredictor
     from segmenteveryforam.interactions import predict_from_prompts
 
-    predictor = SAM2ImagePredictor(sam_model())
-    predictor.set_image(image)
-    sx, sy = predict_from_prompts(predictor, box=list(box))
+    sx, sy = predict_from_prompts(encoded_predictor(image), box=list(box))
     if sx is None:
         return np.empty(0), np.empty(0)
     return np.asarray(sx, dtype=float), np.asarray(sy, dtype=float)
@@ -239,11 +295,8 @@ def sam_box_outline(image, box):
 def sam_outline(image, x, y):
     """Ask SAM for the outline of the specimen under one clicked point."""
     import segmenteveryforam as sef
-    from sam2.sam2_image_predictor import SAM2ImagePredictor
 
-    predictor = SAM2ImagePredictor(sam_model())
-    predictor.set_image(image)
-    sx, sy, _ = sef.one_point_prompt(x, y, image, predictor)
+    sx, sy, _ = sef.one_point_prompt(x, y, image, encoded_predictor(image))
     return np.asarray(sx, dtype=float), np.asarray(sy, dtype=float)
 
 
@@ -514,6 +567,8 @@ def segment(path, previous, polygons=None, points=(), scale_um=None):
         detection = {"prediction": prediction, "boxes": boxes, "polygons": list(polygons),
                      "dropped": len(nested)}
         segmentation = {"source": "U-Net and SAM 2.1 box prompts", "masks_from_models": len(found),
+                        "device": (gpu_timing[0].get("device") if gpu_timing else None),
+                        "sam_size": (gpu_timing[0].get("sam_size") if gpu_timing else None),
                         "nested_masks_removed": len(nested) - groups, "merged_group_masks_removed": groups}
         oversized = gpu_timing[0].pop("oversized_masks_dropped", 0) if gpu_timing else 0
         segmentation["oversized_masks_dropped"] = oversized
@@ -547,6 +602,10 @@ def segment(path, previous, polygons=None, points=(), scale_um=None):
     preview = review_image(session)
     clear_session(previous)
     found_text = f"Detected {len(polygons)} specimens"
+    timing = segmentation.get("gpu_timing") or {}
+    if timing.get("device") == "cpu":
+        found_text += (f" on this computer's CPU with SAM 2.1 {timing.get('sam_size', '').replace('_', ' ').title()}"
+                       f" in {segmentation['seconds']:.0f} s")
     small = len(nested) - groups
     if small:
         found_text += (f" (and dropped {small} small mask{'s' if small != 1 else ''} "

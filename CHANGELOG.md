@@ -12,6 +12,42 @@ point, see the
 
 ## [Unreleased]
 
+### Added
+
+- The browser prototype runs without a GPU. It uses a CUDA GPU when PyTorch
+  can see one (SAM 2.1 Large), and otherwise the CPU with SAM 2.1 Tiny. On
+  example 3 on a 14-thread laptop CPU, segmentation took 16.7 s with Tiny
+  and 27.4 s with Large, with the same 36 specimens (median outline IoU
+  0.987). `SEF_SAM_SIZE` (`large`, `base_plus`, `small`, `tiny`) chooses the
+  size. Away from Hugging Face, SAM's encoding of the current image is kept,
+  so a click or box prompt takes about 0.05 s on a CPU instead of encoding
+  the image again. The status line names the CPU run and SAM size, and the
+  processing log records `models.device`, `models.sam.size`,
+  `segmentation.device` and `segmentation.sam_size`. The Hugging Face Space
+  is unchanged (SAM 2.1 Large on ZeroGPU).
+- `predict_with_box_prompts(predictor=...)` reuses a `SAM2ImagePredictor`,
+  encoding the image only if it has not been encoded yet.
+- `predict_with_box_prompts` drops a SAM mask more than 25 times the area
+  of its prompt box (`max_mask_to_box`). On a 63R-CC Orbulina tray, a
+  74-pixel speck in the image corner gave SAM a box of about 18 x 15 px,
+  and SAM returned a mask of the striped background covering much of the
+  image. A specimen fills roughly its box however much of the image it
+  covers, so single large specimens are kept. Pass `report={}` to get the
+  number dropped; the browser prototype shows it in the status and logs it
+  as `segmentation.oversized_masks_dropped`.
+- After segmentation, the browser prototype names any specimen more than 10
+  times the median specimen area (with 3 or more specimens), so a mask
+  covering background or several specimens is checked. Nothing is removed.
+
+### Changed
+
+- `predict_with_box_prompts` keeps each SAM mask as a crop around its
+  pixels, so removing duplicate masks and tracing outlines no longer go
+  through the whole image for every specimen. On a 5.9 MP image with 110
+  candidates (Colab T4), these two steps took 11.3 s of the 21.7 s
+  detection; the results are identical. On the Hugging Face Space this time
+  counts as GPU time.
+
 ### Fixed
 
 - Scale bars drawn in a filled label box (a black bar on a light-grey box
@@ -36,32 +72,6 @@ point, see the
   favouring thin lines, which had ranked a 1-px dark gap between two pale
   specimens above the red 200 µm bar on that tray. The three example
   images give the same bars as before.
-
-### Added
-
-- `predict_with_box_prompts` drops a SAM mask more than 25 times the area
-  of its prompt box (`max_mask_to_box`). On a 63R-CC Orbulina tray, a
-  74-pixel speck in the image corner gave SAM a box of about 18 x 15 px,
-  and SAM returned a mask of the striped background covering much of the
-  image. A specimen fills roughly its box however much of the image it
-  covers, so single large specimens are kept. Pass `report={}` to get the
-  number dropped; the browser prototype shows it in the status and logs it
-  as `segmentation.oversized_masks_dropped`.
-- After segmentation, the browser prototype names any specimen more than 10
-  times the median specimen area (with 3 or more specimens), so a mask
-  covering background or several specimens is checked. Nothing is removed.
-
-### Changed
-
-- `predict_with_box_prompts` keeps each SAM mask as a crop around its
-  pixels, so removing duplicate masks and tracing outlines no longer go
-  through the whole image for every specimen. On a 5.9 MP image with 110
-  candidates (Colab T4), these two steps took 11.3 s of the 21.7 s
-  detection; the results are identical. On the Hugging Face Space this time
-  counts as GPU time.
-
-### Fixed
-
 - In the browser prototype, a message such as "There is nothing to undo"
   or "Click inside the mask you want to remove" no longer blanks the image,
   table and status with Error badges until a later action succeeds. Such
