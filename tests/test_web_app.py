@@ -702,7 +702,7 @@ class TestTiming(unittest.TestCase):
         from pathlib import Path
         from PIL import Image
         found = [shapely.Point(50, 50).buffer(20)]
-        timing = {'device': 'Test GPU', 'model_loading_s': 4.0, 'unet_and_sam_s': 6.5, 'gpu_step_s': 10.5,
+        timing = {'device': 'Test GPU', 'model_loading_s': 4.0, 'unet_and_sam_s': 6.5, 'detection_s': 10.5,
                   'megapixels': 0.0}
         originals = web_app.detect_specimens, web_app.sam_outline
         web_app.detect_specimens = lambda image: (found, np.zeros((100, 120), np.uint8),
@@ -720,7 +720,9 @@ class TestTiming(unittest.TestCase):
                 log = json.loads(Path(files[-1]).read_text())
         finally:
             web_app.detect_specimens, web_app.sam_outline = originals
-        self.assertEqual(log['segmentation']['gpu_timing']['gpu_step_s'], 10.5)
+        # Away from the Space the timing block has neutral names.
+        self.assertEqual(log['segmentation']['detection_timing']['detection_s'], 10.5)
+        self.assertNotIn('gpu_timing', log['segmentation'])
         self.assertIn('seconds', log['segmentation'])
         prompts = log['review']['sam_prompt_timing']
         self.assertEqual(prompts['prompts'], 1)
@@ -1053,7 +1055,7 @@ class TestSegmentReportsOversized(unittest.TestCase):
         self.assertIn('Specimen 5 is more than 10 times the median specimen area', status)
         segmentation = session['provenance']['segmentation']
         self.assertEqual(segmentation['oversized_masks_dropped'], 1)
-        self.assertNotIn('oversized_masks_dropped', segmentation['gpu_timing'])
+        self.assertNotIn('oversized_masks_dropped', segmentation['detection_timing'])
         web_app.clear_session(session)
 
 
@@ -1139,3 +1141,15 @@ class TestCpuMode(unittest.TestCase):
             web_app.encoded_predictor(image)
             self.assertEqual(len(calls), 2)
             self.assertEqual(web_app._ENCODED, {})
+
+
+
+def test_the_space_keeps_the_gpu_timing_names():
+    import importlib
+    import os
+    import unittest.mock
+    with unittest.mock.patch.dict(os.environ, {'SPACE_ID': 'Geogabriel/SegmentEveryForam'}):
+        space = importlib.reload(web_app)
+        assert (space.TIMING_KEY, space.STEP_SECONDS) == ('gpu_timing', 'gpu_step_s')
+    local = importlib.reload(web_app)
+    assert (local.TIMING_KEY, local.STEP_SECONDS) == ('detection_timing', 'detection_s')

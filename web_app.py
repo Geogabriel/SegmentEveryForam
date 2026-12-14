@@ -225,6 +225,13 @@ def detection_seconds(image):
     return int(min(90, max(20, 15 + 2 * megapixels)))
 
 
+# Names in the processing log for the timing of the detection step. The Space
+# keeps its original names, so its logs stay comparable with earlier ones; on
+# your own computer (GPU or CPU) the neutral names are used.
+TIMING_KEY = "gpu_timing" if ON_SPACE else "detection_timing"
+STEP_SECONDS = "gpu_step_s" if ON_SPACE else "detection_s"
+
+
 @gpu(duration=detection_seconds)
 def detect_specimens(image):
     """Run the U-Net and SAM box prompts on one image (the GPU step of segmentation).
@@ -246,7 +253,7 @@ def detect_specimens(image):
     finished = time.perf_counter()
     # Time spent inside the GPU step, to size the ZeroGPU durations requested above.
     timing = {"device": gpu_name(), "sam_size": sam_size(), "model_loading_s": round(loaded - started, 2),
-              "unet_and_sam_s": round(finished - loaded, 2), "gpu_step_s": round(finished - started, 2),
+              "unet_and_sam_s": round(finished - loaded, 2), STEP_SECONDS: round(finished - started, 2),
               "megapixels": round(image.shape[0] * image.shape[1] / 1e6, 1),
               "oversized_masks_dropped": report.get("oversized_masks_dropped", 0)}
     print(f"[timing] detection {timing}", flush=True)
@@ -580,9 +587,9 @@ def segment(path, previous, polygons=None, points=(), scale_um=None):
         segmentation = {"source": "stored example masks", "masks_from_file": len(polygons)}
     segmentation["seconds"] = round(time.perf_counter() - started, 2)
     if gpu_timing:
-        # seconds is what the user waited (including any ZeroGPU queue);
-        # gpu_timing is the work inside the GPU step.
-        segmentation["gpu_timing"] = gpu_timing[0]
+        # seconds is what the user waited (including any ZeroGPU queue); the
+        # timing block is the work inside the detection step (the GPU step on the Space).
+        segmentation[TIMING_KEY] = gpu_timing[0]
     points = [tuple(point) for point in points]
     scale_bar_source = "example" if points else None
     scale_bars = sef.find_scale_bars(image)
@@ -602,7 +609,7 @@ def segment(path, previous, polygons=None, points=(), scale_um=None):
     preview = review_image(session)
     clear_session(previous)
     found_text = f"Detected {len(polygons)} specimens"
-    timing = segmentation.get("gpu_timing") or {}
+    timing = segmentation.get(TIMING_KEY) or {}
     if timing.get("device") == "cpu":
         found_text += (f" on this computer's CPU with SAM 2.1 {timing.get('sam_size', '').replace('_', ' ').title()}"
                        f" in {segmentation['seconds']:.0f} s")

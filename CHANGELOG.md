@@ -23,8 +23,11 @@ point, see the
   so a click or box prompt takes about 0.05 s on a CPU instead of encoding
   the image again. The status line names the CPU run and SAM size, and the
   processing log records `models.device`, `models.sam.size`,
-  `segmentation.device` and `segmentation.sam_size`. The Hugging Face Space
-  is unchanged (SAM 2.1 Large on ZeroGPU).
+  `segmentation.device` and `segmentation.sam_size`. Away from the Space,
+  the timing of the detection step is logged as `detection_timing` with
+  `detection_s` (it may have run on a CPU); the Hugging Face Space keeps
+  `gpu_timing` and `gpu_step_s` and is otherwise unchanged (SAM 2.1 Large on
+  ZeroGPU).
 - `predict_with_box_prompts(predictor=...)` reuses a `SAM2ImagePredictor`,
   encoding the image only if it has not been encoded yet.
 - `predict_with_box_prompts` drops a SAM mask more than 25 times the area
