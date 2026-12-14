@@ -12,6 +12,13 @@ point, see the
 
 ## [Unreleased]
 
+### Fixed
+
+- Re-running an installer to update no longer stops with "couldn't find
+  remote ref" when the installed copy followed a branch that has since been
+  deleted. The update fetches the chosen branch (`SEF_BRANCH`, default
+  `main`) and moves the installed copy to it.
+
 ## [0.6.0] - 2026-12-14
 
 ### Added

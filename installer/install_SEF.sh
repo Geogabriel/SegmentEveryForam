@@ -40,7 +40,9 @@ fi
 
 if [ -d "$REPO/.git" ]; then
   echo "=== Updating SegmentEveryForam"
-  "$MAMBA" run -p "$ENV" git -C "$REPO" pull --ff-only
+  # Fetch the chosen branch and move the installed copy to it, whatever it followed before.
+  "$MAMBA" run -p "$ENV" git -C "$REPO" fetch --depth 1 origin "$SEF_BRANCH"
+  "$MAMBA" run -p "$ENV" git -C "$REPO" reset --hard FETCH_HEAD
 else
   echo "=== Downloading SegmentEveryForam"
   "$MAMBA" run -p "$ENV" git clone --depth 1 --branch "$SEF_BRANCH" "$REPO_URL" "$REPO"
