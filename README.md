@@ -30,9 +30,11 @@ A 72-second walkthrough on the [live Space](https://huggingface.co/spaces/Geogab
 | --- | --- | --- |
 | [Local Jupyter notebook](notebooks/SegmentEveryForam_workflow.ipynb) | Notebook cells and the interactive `ForamPlot` editor | Your computer |
 | [Google Colab notebook](https://colab.research.google.com/github/Geogabriel/SegmentEveryForam/blob/main/notebooks/SegmentEveryForam_colab.ipynb) | Notebook cells in your browser | A Colab GPU runtime |
-| [Gradio web app prototype](#try-it-in-colab) | A dedicated page for uploads, mask edits, calibration, and exports | A Colab GPU runtime or a GPU workstation |
+| [Online app](https://huggingface.co/spaces/Geogabriel/SegmentEveryForam) | The web app in your browser, nothing to install | A shared Hugging Face GPU (free daily quota) |
+| [Desktop app](#install-the-desktop-app-one-click) | The same app in its own window, opened from a desktop icon | Your computer: its NVIDIA GPU if it has one, otherwise the CPU |
+| [Gradio web app prototype](#try-it-in-colab) | A dedicated page for uploads, mask edits, calibration, and exports | A Colab GPU runtime, or your own computer (GPU or CPU) |
 
-The Jupyter workflow is covered in [Installation](#installation). For the Colab notebook, select **Runtime → Change runtime type → GPU**, then follow the notebook from the top.
+The desktop app installs with one double-click; see [Install the desktop app](#install-the-desktop-app-one-click). The Jupyter workflow is covered in [Installation](#installation). For the Colab notebook, select **Runtime → Change runtime type → GPU**, then follow the notebook from the top.
 
 ## Overview
 
@@ -207,6 +209,15 @@ python web_app.py
 Open the local URL printed in the terminal. This launch listens on localhost, and your images stay on your computer. The app runs Keras on PyTorch unless `KERAS_BACKEND` is already set.
 
 No GPU is needed. If PyTorch can use a CUDA GPU, the app runs on it with SAM 2.1 Large. Otherwise it runs on the CPU with SAM 2.1 Tiny, which is several times faster there and gave the same result on our test image. On example 3 (2.8 MP), on a laptop with a 14-thread Intel CPU and no GPU, segmentation took 17 s with Tiny (27 s with Large). Both found the same 36 specimens, with a median outline IoU of 0.987 between the two. Away from Hugging Face, the app keeps SAM's encoding of the current image, so each **Add a missed specimen** or box click takes a fraction of a second, also on a CPU. To choose the SAM 2.1 size yourself, set `SEF_SAM_SIZE` to `large`, `base_plus`, `small` or `tiny` before launching (Windows: `set SEF_SAM_SIZE=large`; macOS and Linux: `export SEF_SAM_SIZE=large`). The status line after segmentation says when it ran on the CPU and with which SAM size, and the processing log records the device and SAM size with the model checksums. The first run downloads the model checkpoints.
+
+### Install the desktop app (one click)
+
+To use SEF on your own computer without installing Python or typing commands, download the installer for your system and run it:
+
+- **Windows:** download [`install_SEF.bat`](https://github.com/Geogabriel/SegmentEveryForam/raw/main/installer/install_SEF.bat) and double-click it. If Windows shows "Windows protected your PC", select **More info**, then **Run anyway**. The installer is a short text file you can open in Notepad to read first.
+- **macOS and Linux:** download [`install_SEF.sh`](https://github.com/Geogabriel/SegmentEveryForam/raw/main/installer/install_SEF.sh) and run `bash install_SEF.sh` in a terminal.
+
+The installer needs no administrator rights. It installs a private copy of Python and SEF for your user only, in `%LOCALAPPDATA%\SegmentEveryForam` on Windows and `~/SegmentEveryForam-app` on macOS and Linux, leaving any other Python on the computer untouched. It chooses the NVIDIA GPU version of PyTorch if the computer has an NVIDIA GPU and the smaller CPU version otherwise, downloads the models, and puts a **SegmentEveryForam** icon on the desktop. The first installation downloads 1–2 GB and takes 10–20 minutes; keep the window open until it says it is done. If it stops (for example when the internet connection drops), run it again: it continues where it stopped. To **update** SEF, run the installer again. To **uninstall**, delete that folder, the desktop icon and the `.cache/segmenteveryforam` folder in your home folder.
 
 ### Desktop app (double-click to open)
 

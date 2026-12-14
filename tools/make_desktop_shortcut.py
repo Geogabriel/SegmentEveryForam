@@ -66,6 +66,13 @@ def windows_batch(python, base=None, env=None):
     lines = ["@echo off", f'cd /d "{ROOT}"']
     if base is not None:  # activation sets the DLL paths PyTorch, GDAL and others need
         lines.append(f'call "{base / "Scripts" / "activate.bat"}" "{env}"')
+    elif (Path(python).parent / "Library" / "bin").exists():
+        # A Conda-style environment without conda to activate it (the one-click
+        # installer's micromamba): put its DLL folders on PATH as activation would.
+        prefix = Path(python).parent
+        folders = [prefix, prefix / "Library" / "mingw-w64" / "bin", prefix / "Library" / "usr" / "bin",
+                   prefix / "Library" / "bin", prefix / "Scripts", prefix / "bin"]
+        lines.append('set "PATH=' + ";".join(str(folder) for folder in folders) + ';%PATH%"')
     lines.append(f'start "" "{pythonw}" "{APP}"')
     return "\r\n".join(lines) + "\r\n"
 

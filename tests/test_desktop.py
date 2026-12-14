@@ -164,3 +164,23 @@ def test_models_are_built_once_when_two_threads_ask(monkeypatch):
     for thread in threads:
         thread.join()
     assert built == ["unet"]
+
+
+def test_windows_batch_for_a_micromamba_environment_sets_the_dll_folders(tmp_path):
+    (tmp_path / "Library" / "bin").mkdir(parents=True)
+    text = shortcut.windows_batch(tmp_path / "python.exe")
+    assert "activate.bat" not in text
+    path_line = next(line for line in text.splitlines() if line.startswith('set "PATH='))
+    assert str(tmp_path / "Library" / "bin") in path_line and path_line.endswith(';%PATH%"')
+    assert str(tmp_path / "pythonw.exe") in text
+
+
+def test_installer_picks_the_pytorch_build():
+    sys.path.insert(0, str(ROOT / "tools"))
+    import install_app
+    assert install_app.torch_index(system="Windows", nvidia=False) == install_app.TORCH_CPU
+    assert install_app.torch_index(system="Linux", nvidia=True) == install_app.TORCH_CUDA
+    assert install_app.torch_index(system="Darwin", nvidia=False) is None
+    assert install_app.torch_index(environ={"SEF_TORCH_INDEX": "pypi"}) is None
+    assert install_app.torch_index(environ={"SEF_TORCH_INDEX": "https://mirror/whl"}) == "https://mirror/whl"
+    assert not any("tensorflow" in package for package in install_app.APP_PACKAGES)
