@@ -12,6 +12,23 @@ point, see the
 
 ## [Unreleased]
 
+### Added
+
+- The export ZIP includes the outlines for the whole image, numbered by
+  `foram_id`: `specimens.geojson`, `specimen_labels.tif` (a 16-bit label
+  image that ImageJ and Fiji open) and `specimens_imagej_rois.zip` (open in
+  ImageJ's ROI Manager).
+- `segmenteveryforam.mask_io` reads and writes outlines as label images,
+  ImageJ ROIs (via `roifile`, now a dependency) and GeoJSON, converting
+  between SEF's pixel-centre and ImageJ's pixel-corner coordinates.
+- `tools/evaluate_masks.py` compares SEF's outlines with reference outlines
+  (an ImageJ ROI zip, a label image or a black-and-white mask): one-to-one
+  matching at IoU 0.5, precision, recall and F1, IoU and Dice, and the
+  agreement of area, Feret diameters, perimeter and circularity (median
+  and mean percentage difference, Lin's concordance), measured the same way
+  on both outlines. Writes `matches.csv`, `summary.json` and
+  `agreement.png`; `--exclude-edge` matches ImageJ's "Exclude on edges".
+
 ### Fixed
 
 - Re-running an installer to update no longer stops with "couldn't find

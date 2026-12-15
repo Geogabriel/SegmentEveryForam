@@ -43,6 +43,7 @@ tqdm
 networkx
 shapely
 rasterio
+roifile
 rtree
 opencv-python-headless
 keras>=3

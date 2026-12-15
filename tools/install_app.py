@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 APP_PACKAGES = [
     "numpy", "scipy", "pandas", "matplotlib", "pillow", "scikit-image", "scikit-learn",
-    "opencv-python", "networkx", "rasterio", "shapely", "rtree", "tqdm", "keras",
+    "opencv-python", "networkx", "rasterio", "roifile", "shapely", "rtree", "tqdm", "keras",
     "gradio>=6,<7", "pywebview",
 ]
 SAM2 = "SAM-2 @ git+https://github.com/facebookresearch/sam2.git"

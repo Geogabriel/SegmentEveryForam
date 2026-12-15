@@ -18,6 +18,7 @@ dependencies:
       - networkx
       - shapely
       - rasterio
+      - roifile
       - opencv-python
       - rtree
       - tensorflow
