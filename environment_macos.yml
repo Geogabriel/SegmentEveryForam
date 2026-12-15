@@ -26,6 +26,7 @@ dependencies:
   - pip:
     - pillow
     - rasterio
+    - roifile
     - opencv-python
     - rtree
     - tensorflow<=2.18.1

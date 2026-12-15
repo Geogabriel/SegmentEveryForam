@@ -1650,6 +1650,13 @@ def export(session, sample, species, depth, age, scale_um, pixels_per_meter, cro
                 sef.plot_segmentation_steps(
                     image, detection["prediction"], detection["boxes"], detection["polygons"],
                     dropped=detection["dropped"], path=result / "segmentation_steps.png")
+            # The outlines for the whole image, numbered by foram_id, to open in
+            # ImageJ/Fiji (label TIFF, ROI zip) or GIS and Python tools (GeoJSON).
+            from segmenteveryforam import mask_io
+            save_masks(session["polygons"], result / "specimens.geojson")
+            mask_io.save_label_image(session["polygons"], image.shape, result / "specimen_labels.tif")
+            mask_io.save_imagej_rois(session["polygons"], result / "specimens_imagej_rois.zip",
+                                     names=[f"{number:04d}" for number in data["foram_id"]])
             sef.save_processing_log(log, result / "processing_log.json")
             pending = make_archive(str(Path(temp) / "pending"), "zip", root_dir=result)
             # Named after the sample, so several downloads are easy to tell apart.

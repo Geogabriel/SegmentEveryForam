@@ -30,6 +30,7 @@ setuptools.setup(
         "opencv-python",
         "networkx",
         "rasterio",
+        "roifile",
         "shapely",
         "tensorflow",
         # Meta's SAM 2 from GitHub. The PyPI package named "sam2" is a
