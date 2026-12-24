@@ -1650,6 +1650,10 @@ def export(session, sample, species, depth, age, scale_um, pixels_per_meter, cro
                 sef.plot_segmentation_steps(
                     image, detection["prediction"], detection["boxes"], detection["polygons"],
                     dropped=detection["dropped"], path=result / "segmentation_steps.png")
+            # A label mask of the whole image (pixel value = foram_id): with the
+            # original image it is a training pair for fine-tuning.
+            from segmenteveryforam.mask_io import save_label_png
+            save_label_png(session["polygons"], image.shape, result / f"{image_id}_labels.png")
             sef.save_processing_log(log, result / "processing_log.json")
             pending = make_archive(str(Path(temp) / "pending"), "zip", root_dir=result)
             # Named after the sample, so several downloads are easy to tell apart.
