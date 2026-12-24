@@ -12,6 +12,13 @@ point, see the
 
 ## [Unreleased]
 
+### Added
+
+- The export ZIP includes `<image>_labels.png`, a 16-bit label mask of the
+  whole image: 0 is background and each specimen's pixels carry its
+  `foram_id`. With the original image it makes a training pair for
+  fine-tuning. `segmenteveryforam.mask_io` writes and reads these masks.
+
 ### Fixed
 
 - Re-running an installer to update no longer stops with "couldn't find
