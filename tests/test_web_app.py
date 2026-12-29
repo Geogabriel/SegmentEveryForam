@@ -980,6 +980,31 @@ class TestSplit(unittest.TestCase):
         for shape in (self.single, affinity.scale(self.single, 3, 1), lobed, notched):
             self.assertEqual(web_app.split_mask(shape), [])
 
+    def test_edits_keep_traced_masks_in_place(self):
+        # Outlines traced from a mask (as detection does) have pixel centres at
+        # integer coordinates; the edit tools must rasterize them back onto the
+        # same pixels, not half a pixel off.
+        from rasterio.features import shapes
+        from rasterio.transform import Affine
+        from shapely.geometry import shape
+        yy, xx = np.mgrid[0:200, 0:260]
+        mask = ((xx - 80) ** 2 + (yy - 100) ** 2 <= 45 ** 2) | ((xx - 160) ** 2 + (yy - 100) ** 2 <= 38 ** 2)
+        traced = max((shape(geometry) for geometry, _ in shapes(
+            mask.astype(np.uint8), mask=mask, transform=Affine.translation(-0.5, -0.5))), key=lambda p: p.area)
+        bounds = (20, 40, 230, 160)
+        window = web_app.rasterize(traced, bounds)
+        np.testing.assert_array_equal(window, mask[40:160, 20:230])
+        back = web_app.mask_to_polygons(window, bounds)[0]
+        self.assertAlmostEqual(back.centroid.x, traced.centroid.x, delta=0.02)
+        self.assertAlmostEqual(back.centroid.y, traced.centroid.y, delta=0.02)
+        pieces = web_app.split_mask(traced)
+        self.assertEqual(len(pieces), 2)
+        covered = np.zeros_like(mask)
+        for piece in pieces:
+            covered |= web_app.rasterize(piece, (0, 0, 260, 200))
+        self.assertFalse((covered & ~mask).any())  # no piece reaches outside the mask
+        self.assertGreater((covered & mask).sum(), 0.99 * mask.sum())
+
     def test_split_click_and_undo(self):
         session, _, _, status, _ = web_app.edit(self.session, web_app.SPLIT, None, None, click(100, 100))
         self.assertEqual(len(session['polygons']), 3)
