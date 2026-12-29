@@ -1349,25 +1349,29 @@ def fix_crop_bounds(session, polygon, margin=0.4, minimum=40):
 def rasterize(polygon, bounds):
     """Boolean mask of ``polygon`` in the window ``bounds`` (x0, y0, x1, y1).
 
-    A pixel is inside when its centre is, the same rule ``mask_to_polygons``
-    inverts, so an unpainted mask comes back unchanged.
+    Window pixel (i, j) is image pixel (x0 + i, y0 + j), whose centre is at
+    those integer coordinates, as for every outline in SEF (detection traces
+    masks with the same half-pixel shift). A pixel is inside when its centre
+    is, the rule ``mask_to_polygons`` inverts, so an unpainted mask comes back
+    unchanged and in the same place.
     """
     from rasterio.features import rasterize as burn
     from rasterio.transform import Affine
 
     x0, y0, x1, y1 = bounds
-    return burn([(polygon, 1)], out_shape=(y1 - y0, x1 - x0), transform=Affine.translation(x0, y0),
+    return burn([(polygon, 1)], out_shape=(y1 - y0, x1 - x0), transform=Affine.translation(x0 - 0.5, y0 - 0.5),
                 fill=0, dtype=np.uint8).astype(bool)
 
 
 def mask_to_polygons(mask, bounds):
-    """Polygons, in image coordinates, of the connected parts of a window mask."""
+    """Polygons, in image coordinates, of the connected parts of a window mask
+    (pixel centres at integer coordinates, as in ``rasterize``)."""
     from rasterio.features import shapes
     from shapely.affinity import translate
     from shapely.geometry import shape
 
     x0, y0 = bounds[:2]
-    pieces = [translate(shape(geometry), x0, y0).simplify(0.5).buffer(0)
+    pieces = [translate(shape(geometry), x0 - 0.5, y0 - 0.5).simplify(0.5).buffer(0)
               for geometry, value in shapes(mask.astype(np.uint8), mask=mask, connectivity=4) if value]
     pieces = [piece for piece in pieces if piece.geom_type == "Polygon" and not piece.is_empty]
     return sorted(pieces, key=lambda piece: piece.area, reverse=True)
