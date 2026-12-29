@@ -12,7 +12,8 @@ mask with a brush (green adds, red cuts), class tags (a `class` column and
 per-class summary rows), remove specimens below a minimum size, the on-page
 summary table and size histogram (for all specimens or one class, the selected
 specimen marked), "Add a missed specimen" with one click (SAM point prompt),
-filter by measurement (outside the range outlined in red, then removed), and the desktop
+filter by measurement (outside the range outlined in red, then removed),
+"Compare with original" (a before/after slider on the view, at any zoom), and the desktop
 app's whole ZIP: `foram_data.csv`, `foram_summary.csv`, the 16-bit label mask,
 specimen crops and masks with `manifest.csv`, `labelled_specimens.png`,
 `size_distribution.png`, `segmentation_steps.png` (after a detection) and

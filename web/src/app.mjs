@@ -72,6 +72,8 @@ async function useImage(file) {
   S.imageFile = file; S.feats = null; S.specimens = []; S.history = []; S.selected = null; S.initialCount = 0; S.initial = new Set(); S.segmentation = null;
   S.edits = {}; S.sizeFilters = []; S.mergeFirst = null; S.fixing = null; S.detection = null; S.marked = new Set(); S.classes = DEFAULT_CLASSES.slice(); renderClasses();
   S.view = { x0: 0, y0: 0, x1: S.image.width, y1: S.image.height };
+  S.original = new OffscreenCanvas(S.image.width, S.image.height); // the photo without masks, for Compare with original
+  S.original.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(S.image.rgba), S.image.width, S.image.height), 0, 0);
   S.bars = findScaleBars(S.image.rgb, S.image.height, S.image.width);
   S.points = S.bars.length ? S.bars[0].points.map((p) => [...p]) : [];
   S.scaleSource = S.bars.length ? "detected" : null;
@@ -673,9 +675,15 @@ function draw() {
   const g = canvas.getContext("2d"), k = canvas.width / (v.x1 - v.x0);
   g.imageSmoothingEnabled = k < 1;
   g.drawImage(S.base, v.x0, v.y0, v.x1 - v.x0, v.y1 - v.y0, 0, 0, canvas.width, canvas.height);
+  // Compare with original: the photo without masks left of the handle, as the desktop app's before/after slider.
+  const split = (+$("compare").value / 100) * canvas.width;
+  if (split > 0 && S.original) {
+    g.save(); g.beginPath(); g.rect(0, 0, split, canvas.height); g.clip();
+    g.drawImage(S.original, v.x0, v.y0, v.x1 - v.x0, v.y1 - v.y0, 0, 0, canvas.width, canvas.height); g.restore();
+  }
   const P = (x, y) => [(x + 0.5 - v.x0) * k, (y + 0.5 - v.y0) * k];
   g.font = `bold ${Math.round(13 * dpr)}px system-ui, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.lineWidth = 3 * dpr; g.strokeStyle = "#000"; g.fillStyle = "#fff";
-  (S.centres || []).forEach(([x, y], n) => { const [cx, cy] = P(x, y); if (cx > -20 && cy > -20 && cx < canvas.width + 20 && cy < canvas.height + 20) { g.strokeText(String(n + 1), cx, cy); g.fillText(String(n + 1), cx, cy); } });
+  (S.centres || []).forEach(([x, y], n) => { const [cx, cy] = P(x, y); if (cx < split) return; if (cx > -20 && cy > -20 && cx < canvas.width + 20 && cy < canvas.height + 20) { g.strokeText(String(n + 1), cx, cy); g.fillText(String(n + 1), cx, cy); } });
   if (S.points.length) {
     g.strokeStyle = "#ffd400"; g.fillStyle = "#ffd400"; g.lineWidth = 2 * dpr;
     const pts = S.points.map(([x, y]) => P(x, y));
@@ -687,12 +695,18 @@ function draw() {
     g.imageSmoothingEnabled = false; g.drawImage(f.overlay, ox, oy, (x1 - x0) * k, (y1 - y0) * k);
     if (f.cursor) { const [cx, cy] = P(...f.cursor); g.strokeStyle = "#fff"; g.lineWidth = 1.5 * dpr; g.beginPath(); g.arc(cx, cy, Math.max(2, (brush() / 2) * k), 0, 2 * Math.PI); g.stroke(); }
   }
+  if (split > 0) { // the handle
+    g.fillStyle = "#fff"; g.fillRect(split - dpr, 0, 2 * dpr, canvas.height);
+    g.beginPath(); g.arc(split, canvas.height / 2, 9 * dpr, 0, 2 * Math.PI); g.fill();
+    g.fillStyle = "#333"; g.font = `bold ${Math.round(11 * dpr)}px system-ui, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("‹›", split, canvas.height / 2);
+  }
   if (S.drag) {
     const [ax, ay] = P(...S.drag.a), [bx, by] = P(...S.drag.b);
     g.strokeStyle = "#ffd400"; g.lineWidth = 2 * dpr; g.setLineDash([6 * dpr, 4 * dpr]); g.strokeRect(ax, ay, bx - ax, by - ay); g.setLineDash([]);
   }
 }
 window.addEventListener("resize", draw);
+$("compare").addEventListener("input", draw);
 function renderScale() {
   const px = barPx(), ppm = calibration();
   $("scale-info").textContent = (px ? `Scale bar: ${px.toFixed(1)} px (${S.scaleSource || "marked"}).` : "No scale bar marked.") +

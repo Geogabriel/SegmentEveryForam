@@ -48,6 +48,7 @@
   select { background:#0c0e12; color:var(--text); border:1px solid var(--line); border-radius:7px; padding:5px 8px; font:inherit; margin-left:6px; }
   #summary td:first-child, #summary th:first-child { text-align:left; }
   details summary { cursor:pointer; color:var(--text); font-weight:600; font-size:14px; }
+  .compare span:first-child { font-size:13px; font-weight:600; } .compare input { flex:1; min-width:120px; accent-color:var(--accent); }
   .hidden { display:none; } #count { color:var(--muted); font-weight:600; }
 </style>
 </head>
@@ -133,7 +134,8 @@
       </div>
     </div>
     <div>
-      <div class="card" style="padding:8px"><div id="viewer"><canvas id="view"></canvas></div></div>
+      <div class="card" style="padding:8px"><div id="viewer"><canvas id="view"></canvas></div>
+        <div class="row compare" style="margin:8px 4px 2px"><span>Compare with original</span><input type="range" id="compare" min="0" max="100" value="0" step="0.5"><span class="note">drag right: original photo on the left, masks on the right</span></div></div>
       <div class="card"><h2>Measurements</h2><div class="note" id="table-note"></div><div class="table-wrap"><table id="table"></table></div></div>
       <div class="card">
         <h2 id="summary-title">Summary</h2>
