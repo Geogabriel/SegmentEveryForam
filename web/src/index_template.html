@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SegmentEveryForam in the browser</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#2a2f3a; --text:#e6e8ec; --muted:#9aa3b2; --accent:#3cc8a5; --warn:#ffcf66; --err:#ff8a80; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width:1280px; margin:0 auto; padding:24px 20px 60px; }
+  h1 { font-size:22px; margin:0 0 2px; } h2 { font-size:15px; margin:0 0 10px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
+  p.lead { color:var(--muted); margin:0 0 18px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:14px; }
+  .setup { display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:14px; }
+  label.file { display:block; border:1px dashed var(--line); border-radius:10px; padding:10px 12px; cursor:pointer; }
+  label.file span { display:block; font-weight:600; } label.file small { color:var(--muted); display:block; }
+  label.file.ready { border-style:solid; border-color:var(--accent); }
+  input[type=file] { display:none; }
+  .row { display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; margin-top:10px; }
+  button { background:var(--accent); color:#07251e; border:0; border-radius:8px; padding:8px 16px; font-weight:700; cursor:pointer; font-size:14px; }
+  button:disabled { opacity:.4; cursor:default; }
+  button.secondary { background:transparent; color:var(--text); border:1px solid var(--line); font-weight:600; }
+  #status { margin:12px 0 0; min-height:1.5em; } #status.error { color:var(--err); }
+  .grid { display:grid; grid-template-columns:300px 1fr; gap:14px; align-items:start; }
+  @media (max-width:900px) { .grid { grid-template-columns:1fr; } }
+  .tools label { display:block; padding:3px 0; }
+  .field { display:block; margin:8px 0; } .field span { display:block; color:var(--muted); font-size:13px; }
+  .field input { width:100%; background:#0c0e12; color:var(--text); border:1px solid var(--line); border-radius:7px; padding:6px 8px; font:inherit; }
+  .note { color:var(--muted); font-size:13px; } .warn { color:var(--warn); font-size:13px; }
+  #viewer { background:#000; border-radius:10px; overflow:hidden; } #view { width:100%; display:block; cursor:crosshair; }
+  .table-wrap { overflow:auto; max-height:420px; }
+  table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums; font-size:13px; }
+  th, td { text-align:right; padding:4px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--muted); font-weight:600; position:sticky; top:0; background:var(--panel); }
+  tr.sel td { background:#3a3320; } tbody tr { cursor:pointer; }
+  .hidden { display:none; } #count { color:var(--muted); font-weight:600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>SegmentEveryForam in the browser</h1>
+  <p class="lead">Finds and measures every foraminifer in a microscope image, on this computer. Nothing is uploaded. Test build (stage 1).</p>
+
+  <div class="setup">
+    <div class="card">
+      <h2>1. Models</h2>
+      <label class="file" id="l-models"><span>Choose the three model files</span><small id="models-note">unet.onnx, sam_encoder.onnx and sam_decoder.onnx, picked together</small><input type="file" id="f-models" accept=".onnx" multiple></label>
+      <div class="row">
+        <label><input type="radio" name="ep" value="webgpu" checked> Graphics card (WebGPU)</label>
+        <label><input type="radio" name="ep" value="wasm"> Processor only (slower)</label>
+      </div>
+    </div>
+    <div class="card">
+      <h2>2. Image</h2>
+      <label class="file" id="l-image"><span>Choose a microscope image</span><small id="image-note">PNG or JPEG, or drop it anywhere on the page</small><input type="file" id="f-image" accept="image/png,image/jpeg"></label>
+      <div class="row"><button id="detect" disabled>Detect specimens</button><span id="count"></span></div>
+    </div>
+  </div>
+  <div id="status" class="card">Choose the model files and an image.</div>
+
+  <div class="grid hidden" id="workspace">
+    <div>
+      <div class="card tools">
+        <h2>Review</h2>
+        <label><input type="radio" name="tool" value="inspect" checked> Inspect a specimen</label>
+        <label><input type="radio" name="tool" value="zoom"> Zoom in where you click</label>
+        <label><input type="radio" name="tool" value="remove"> Remove a mask</label>
+        <label><input type="radio" name="tool" value="box"> Add a specimen with a box</label>
+        <label><input type="radio" name="tool" value="scale"> Mark scale-bar endpoints</label>
+        <div class="row"><button class="secondary" id="zoom-out">Zoom out</button><button class="secondary" id="whole">Whole image</button><button class="secondary" id="undo">Undo</button></div>
+        <label class="field"><span>Remove by number (for example 3, 5-7)</span><input id="numbers"></label>
+        <div class="row" style="margin-top:0"><button class="secondary" id="remove-numbers">Remove these</button><button class="secondary" id="remove-edge">Remove edge specimens</button></div>
+      </div>
+      <div class="card">
+        <h2>Scale</h2>
+        <div class="note" id="scale-info"></div>
+        <label class="field"><span>Printed scale-bar length (µm)</span><input id="scale-um" inputmode="decimal"></label>
+        <label class="field"><span>Or a known calibration (pixels per µm)</span><input id="known" inputmode="decimal"></label>
+        <div class="warn" id="scale-warn"></div>
+      </div>
+      <div class="card">
+        <h2>Export</h2>
+        <label class="field"><span>Sample ID</span><input id="sample"></label>
+        <label class="field"><span>Species</span><input id="species"></label>
+        <label class="field"><span>Depth (CCSF)</span><input id="depth" inputmode="decimal"></label>
+        <label class="field"><span>Age (Ma)</span><input id="age" inputmode="decimal"></label>
+        <div class="row"><button id="export" disabled>Download measurements (CSV)</button></div>
+      </div>
+    </div>
+    <div>
+      <div class="card" style="padding:8px"><div id="viewer"><canvas id="view"></canvas></div></div>
+      <div class="card"><h2>Measurements</h2><div class="note" id="table-note"></div><div class="table-wrap"><table id="table"></table></div></div>
+    </div>
+  </div>
+</main>
+<script type="module">
+import * as ort from "https://cdn.jsdelivr.net/npm/onnxruntime-web@__ORT__/dist/ort.webgpu.min.mjs";
+ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@__ORT__/dist/";
+ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(8, navigator.hardwareConcurrency || 4) : 1;
+__MODULES__
+</script>
+</body>
+</html>
