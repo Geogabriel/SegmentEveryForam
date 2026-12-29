@@ -211,6 +211,8 @@ function imagePoint(e) {
   return [v.x0 + ((e.clientX - r.left) / r.width) * (v.x1 - v.x0) - 0.5, v.y0 + ((e.clientY - r.top) / r.height) * (v.y1 - v.y0) - 0.5];
 }
 const tool = () => document.querySelector("input[name=tool]:checked").value;
+// An arrow, except a cross for the tools that need a precise point.
+for (const r of document.querySelectorAll("input[name=tool]")) r.addEventListener("change", () => canvas.classList.toggle("precise", ["box", "scale"].includes(tool())));
 canvas.addEventListener("mousedown", (e) => { if (S.image && tool() === "box" && !S.busy) { S.drag = { a: imagePoint(e), b: imagePoint(e) }; draw(); } });
 canvas.addEventListener("mousemove", (e) => { if (S.drag) { S.drag.b = imagePoint(e); draw(); } });
 window.addEventListener("mouseup", (e) => {
@@ -339,8 +341,10 @@ function rebuild(full = true) { // redraw the masks onto the full-size picture, 
 }
 function draw() {
   if (!S.image || !S.base) return;
-  const v = S.view, box = $("viewer"), cssW = box.clientWidth, cssH = cssW * (v.y1 - v.y0) / (v.x1 - v.x0), dpr = window.devicePixelRatio || 1;
-  canvas.style.height = cssH + "px"; canvas.width = Math.round(cssW * dpr); canvas.height = Math.round(cssH * dpr);
+  // Fit the view in the column and in about 80 % of the window's height, so the whole picture is on screen.
+  const v = S.view, aspect = (v.y1 - v.y0) / (v.x1 - v.x0), dpr = window.devicePixelRatio || 1;
+  const cssW = Math.max(200, Math.min($("viewer").clientWidth, (window.innerHeight * 0.8) / aspect)), cssH = cssW * aspect;
+  canvas.style.width = cssW + "px"; canvas.style.height = cssH + "px"; canvas.width = Math.round(cssW * dpr); canvas.height = Math.round(cssH * dpr);
   const g = canvas.getContext("2d"), k = canvas.width / (v.x1 - v.x0);
   g.imageSmoothingEnabled = k < 1;
   g.drawImage(S.base, v.x0, v.y0, v.x1 - v.x0, v.y1 - v.y0, 0, 0, canvas.width, canvas.height);
