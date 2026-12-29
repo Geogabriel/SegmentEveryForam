@@ -1,9 +1,14 @@
-// SEF in the browser, stage 1: detection, review (zoom, remove, add with a box, undo), scale bar and the
-// measurements CSV. Uses sef_core (detection), sef_measure (outlines, measurements) and sef_scalebar.
+// SEF in the browser, stage 2: detection, review (zoom, remove, add with a box, merge, split, fix with a brush,
+// class tags, undo), scale bar, and the export (measurements CSV, or the desktop app's whole ZIP).
+// Uses sef_core (detection), sef_measure (outlines, measurements), sef_scalebar, sef_edit and sef_export.
 
 const $ = (id) => document.getElementById(id);
 const COLORS = [[74, 222, 167], [255, 172, 80], [115, 173, 255], [234, 151, 226]];
 const SELECTED = [255, 215, 0];
+const DEFAULT_CLASSES = ["planktic", "benthic", "fragment", "other"];
+const CLASS_COLORS = [[0, 190, 170], [240, 130, 40], [90, 140, 255], [220, 90, 200], [150, 200, 60], [230, 70, 70], [150, 110, 230], [170, 120, 70], [60, 200, 230], [240, 200, 60]];
+const UNTAGGED_COLOR = [160, 160, 160], ADD_PAINT = [0, 200, 83], CUT_PAINT = [255, 23, 68];
+const APP_VERSION = "browser test build, stage 2", ORT_VERSION = "1.31.1", LOG_FORMAT = 1;
 const CLICK_TOLERANCE = 0.008, ZOOM_MIN_WINDOW_PX = 80, LARGE_SPECIMEN_RATIO = 10, EDGE_MARGIN_PX = 2;
 const TABLE_COLUMNS = [["area_mm2", "Area", "area"], ["perimeter_mm", "Perimeter", "length"], ["major_diameter_mm", "Major axis", "length"],
   ["minor_diameter_mm", "Minor axis", "length"], ["max_feret_diameter_mm", "Max Feret", "length"], ["min_feret_diameter_mm", "Min Feret", "length"],
@@ -11,8 +16,9 @@ const TABLE_COLUMNS = [["area_mm2", "Area", "area"], ["perimeter_mm", "Perimeter
   ["roundness", "Roundness", "ratio"]];
 
 const S = { files: {}, sessions: {}, ep: null, image: null, feats: null, specimens: [], history: [], points: [], scaleSource: null,
-  bars: [], selected: null, view: null, busy: false, initialCount: 0, edits: { removed_by_click: 0, removed_by_number: 0, added_with_box: 0 },
-  sizeFilters: [], segmentation: null, base: null, drag: null };
+  bars: [], selected: null, view: null, busy: false, initialCount: 0, initial: new Set(), edits: {},
+  sizeFilters: [], segmentation: null, base: null, drag: null, classes: DEFAULT_CLASSES.slice(), tagClass: DEFAULT_CLASSES[0],
+  mergeFirst: null, fixing: null, imageFile: null, hashes: new Map() };
 
 // ---------- small helpers ----------
 const plural = (n, word, many = word + "s") => `${n} ${n === 1 ? word : many}`;
@@ -63,8 +69,8 @@ async function readImage(file) {
 async function useImage(file) {
   if (!/\.(png|jpe?g)$/i.test(file.name)) fail("Choose a PNG or JPEG image (browsers cannot open TIFF files).");
   S.image = await readImage(file);
-  S.feats = null; S.specimens = []; S.history = []; S.selected = null; S.initialCount = 0; S.segmentation = null;
-  S.edits = { removed_by_click: 0, removed_by_number: 0, added_with_box: 0 }; S.sizeFilters = [];
+  S.imageFile = file; S.feats = null; S.specimens = []; S.history = []; S.selected = null; S.initialCount = 0; S.initial = new Set(); S.segmentation = null;
+  S.edits = {}; S.sizeFilters = []; S.mergeFirst = null; S.fixing = null; S.classes = DEFAULT_CLASSES.slice(); renderClasses();
   S.view = { x0: 0, y0: 0, x1: S.image.width, y1: S.image.height };
   S.bars = findScaleBars(S.image.rgb, S.image.height, S.image.width);
   S.points = S.bars.length ? S.bars[0].points.map((p) => [...p]) : [];
@@ -101,8 +107,8 @@ async function detect() {
   const nested = removeNested(sam.specimens);
   S.history = []; S.selected = null;
   S.specimens = nested.kept.map((s) => ({ ...s, ring: traceRing(s.mask) }));
-  S.initialCount = S.specimens.length;
-  S.edits = { removed_by_click: 0, removed_by_number: 0, added_with_box: 0 }; S.sizeFilters = [];
+  S.initialCount = S.specimens.length; S.initial = new Set(S.specimens.map((s) => s.mask));
+  S.edits = {}; S.sizeFilters = []; S.mergeFirst = null; S.fixing = null;
   const seconds = (performance.now() - t1) / 1000, small = nested.removed.length - nested.groups;
   S.segmentation = { source: "U-Net and SAM 2.1 box prompts", masks_from_models: sam.specimens.length, device: S.ep, sam_size: "tiny",
     nested_masks_removed: small, merged_group_masks_removed: nested.groups, oversized_masks_dropped: sam.oversized, seconds: +seconds.toFixed(2),
@@ -128,9 +134,10 @@ const edgeSpecimens = () => S.specimens.map((s, i) => [touchesEdge(s.ring, S.ima
 
 // ---------- review ----------
 function remember() { S.history.push({ specimens: S.specimens.slice(), points: S.points.map((p) => [...p]), scaleSource: S.scaleSource, edits: { ...S.edits }, sizeFilters: S.sizeFilters.slice() }); if (S.history.length > 50) S.history.shift(); }
+function countEdit(kind, n = 1) { S.edits[kind] = (S.edits[kind] || 0) + n; }
 $("undo").addEventListener("click", () => guard(() => {
   const last = S.history.pop(); if (!last) fail("Nothing to undo.");
-  Object.assign(S, last); S.selected = null; rebuild(); say(`Undid the last edit; ${plural(S.specimens.length, "specimen")} in the current review.`);
+  Object.assign(S, last); S.selected = null; S.mergeFirst = null; if (S.fixing) endFix(); rebuild(); renderTagCounts(); say(`Undid the last edit; ${plural(S.specimens.length, "specimen")} in the current review.`);
 }));
 
 function pointToRing(x, y, ring) {
@@ -176,7 +183,7 @@ function parseNumbers(text, count) {
 $("remove-numbers").addEventListener("click", () => guard(() => {
   if (!S.specimens.length) fail("Detect specimens first.");
   const numbers = parseNumbers($("numbers").value, S.specimens.length), drop = new Set(numbers.map((k) => k - 1));
-  remember(); S.specimens = S.specimens.filter((_, i) => !drop.has(i)); S.edits.removed_by_number += drop.size; S.selected = null;
+  remember(); S.specimens = S.specimens.filter((_, i) => !drop.has(i)); countEdit("removed_by_number", drop.size); S.selected = null;
   $("numbers").value = ""; rebuild();
   say(`Removed ${plural(drop.size, "specimen")} (${numbersText([...drop])}); ${plural(S.specimens.length, "specimen")} remain. The others are renumbered.`);
 }));
@@ -212,16 +219,30 @@ function imagePoint(e) {
 }
 const tool = () => document.querySelector("input[name=tool]:checked").value;
 // An arrow, except a cross for the tools that need a precise point.
-for (const r of document.querySelectorAll("input[name=tool]")) r.addEventListener("change", () => canvas.classList.toggle("precise", ["box", "scale"].includes(tool())));
-canvas.addEventListener("mousedown", (e) => { if (S.image && tool() === "box" && !S.busy) { S.drag = { a: imagePoint(e), b: imagePoint(e) }; draw(); } });
-canvas.addEventListener("mousemove", (e) => { if (S.drag) { S.drag.b = imagePoint(e); draw(); } });
+for (const r of document.querySelectorAll("input[name=tool]")) r.addEventListener("change", () => {
+  canvas.classList.toggle("precise", ["box", "scale"].includes(tool()));
+  if (S.mergeFirst !== null) { S.mergeFirst = null; S.selected = null; rebuild(false); }
+  if (S.fixing && tool() !== "fix") endFix();
+  $("tag-panel").classList.toggle("hidden", tool() !== "tag");
+  if (tool() === "tag") renderTagCounts();
+});
+canvas.addEventListener("mousedown", (e) => {
+  if (S.fixing) { S.fixing.painting = true; paintAt(imagePoint(e), null); return; }
+  if (S.image && tool() === "box" && !S.busy) { S.drag = { a: imagePoint(e), b: imagePoint(e) }; draw(); }
+});
+canvas.addEventListener("mousemove", (e) => {
+  if (S.fixing) { const p = imagePoint(e); if (S.fixing.painting) paintAt(p, S.fixing.last); S.fixing.cursor = p; draw(); return; }
+  if (S.drag) { S.drag.b = imagePoint(e); draw(); }
+});
+canvas.addEventListener("mouseleave", () => { if (S.fixing) { S.fixing.cursor = null; draw(); } });
 window.addEventListener("mouseup", (e) => {
+  if (S.fixing) { S.fixing.painting = false; S.fixing.last = null; return; }
   if (!S.drag) return;
   const { a } = S.drag, b = imagePoint(e); S.drag = null;
   guard(() => addWithBox(a, b));
 });
 canvas.addEventListener("click", (e) => {
-  if (!S.image || S.busy || tool() === "box") return;
+  if (!S.image || S.busy || tool() === "box" || S.fixing) return;
   const [x, y] = imagePoint(e);
   if (x < -0.5 || y < -0.5 || x > S.image.width - 0.5 || y > S.image.height - 0.5) return;
   guard(() => onClick(tool(), x, y));
@@ -239,9 +260,13 @@ function onClick(mode, x, y) {
       : `Specimen ${i + 1}: area ${(row.area_mm2 / 1e6).toFixed(0)} px², max Feret ${(row.max_feret_diameter_mm / 1e3).toFixed(1)} px. Set the scale to see sizes in µm.`);
     return;
   }
+  if (mode === "merge") return mergeClick(i);
+  if (mode === "split") return splitClick(i);
+  if (mode === "fix") return startFix(i);
+  if (mode === "tag") return tagClick(i);
   if (mode === "remove") {
     if (i === null) fail("Click inside the mask you want to remove.");
-    remember(); S.specimens.splice(i, 1); S.edits.removed_by_click++; S.selected = null; rebuild();
+    remember(); S.specimens.splice(i, 1); S.selected = null; rebuild();
     say(`Removed specimen ${i + 1}; ${plural(S.specimens.length, "specimen")} in the current review.`);
   }
 }
@@ -253,10 +278,144 @@ async function addWithBox(a, b) {
   S.busy = true; refreshButtons(); say("Outlining the specimen in the box…"); await tick();
   const r = await boxMask(ort, S.sessions.dec, S.feats, H, W, box);
   if (!r || r.mask.area < 3) fail("SAM found no specimen in that box. Try a slightly larger box.");
-  remember(); S.specimens.push({ score: r.score, box, mask: r.mask, ring: traceRing(r.mask) }); S.edits.added_with_box++;
+  remember(); S.specimens.push({ score: r.score, box, mask: r.mask, ring: traceRing(r.mask) });
   S.selected = S.specimens.length - 1; rebuild();
   say(`Added specimen ${S.specimens.length}; ${plural(S.specimens.length, "specimen")} in the current review.`);
 }
+
+// ---------- merge, split, fix, tag ----------
+const anyTagged = () => S.specimens.some((s) => s.tag);
+// Masks made from others keep the class of the first tagged one they came from.
+const carryTag = (olds, piece) => { const tag = olds.map((s) => s.tag).find(Boolean); return tag ? { ...piece, tag } : piece; };
+const specimen = (mask) => ({ score: null, box: [mask.x, mask.y, mask.x + mask.w - 1, mask.y + mask.h - 1], mask, ring: traceRing(mask) });
+const listText = (numbers) => (numbers.length === 1 ? numbers[0] : numbers.slice(0, -1).join(", ") + " and " + numbers[numbers.length - 1]);
+
+function mergeClick(i) {
+  if (i === null) fail("Click inside a mask to merge it.");
+  const first = S.mergeFirst;
+  if (first === null || first === i) {
+    if (first === i) { S.mergeFirst = S.selected = null; rebuild(false); say("Merge cancelled."); return; }
+    S.mergeFirst = S.selected = i; rebuild(false); say(`Specimen ${i + 1} selected. Click the mask to merge into it.`); return;
+  }
+  const merged = mergeMasks(S.specimens[first].mask, S.specimens[i].mask);
+  if (!merged) { S.mergeFirst = S.selected = null; rebuild(false); fail("Those masks are too far apart to merge. Use the brush to join them: choose Fix a mask (brush and eraser)."); }
+  remember();
+  const [keep, drop] = [Math.min(first, i), Math.max(first, i)];
+  S.specimens[keep] = carryTag([S.specimens[first], S.specimens[i]], specimen(merged));
+  S.specimens.splice(drop, 1); countEdit("merged");
+  S.mergeFirst = null; S.selected = keep; rebuild();
+  say(`Merged specimens ${first + 1} and ${i + 1} into specimen ${keep + 1}. ${plural(S.specimens.length, "specimen")} in the current review.`);
+}
+
+function splitClick(i) {
+  if (i === null) fail("Click inside the mask you want to split.");
+  const pieces = splitMask(S.specimens[i].mask);
+  if (!pieces.length) fail(`No narrow neck found in specimen ${i + 1}, so it was not split. To cut it by hand, use Fix a mask (brush and eraser) and paint a red line where it should be cut.`);
+  remember();
+  const old = S.specimens[i];
+  S.specimens[i] = carryTag([old], specimen(pieces[0]));
+  for (const p of pieces.slice(1)) S.specimens.push(carryTag([old], specimen(p)));
+  countEdit("split"); countEdit("split_off", pieces.length - 1);
+  S.selected = null; rebuild();
+  const n = S.specimens.length, numbers = pieces.slice(1).map((_, k) => String(n - pieces.length + 2 + k));
+  say(`Split specimen ${i + 1} into ${pieces.length}; the new piece${numbers.length > 1 ? "s are" : " is"} specimen ${listText(numbers)}. ${plural(n, "specimen")} in the current review. If the cut is wrong, click Undo.`);
+}
+
+function startFix(i) {
+  if (i === null) fail("Click inside the mask you want to fix.");
+  const { width: W, height: H } = S.image, m = S.specimens[i].mask;
+  const pad = Math.max(40, 0.4 * Math.max(m.w, m.h)), x0 = Math.max(0, Math.trunc(m.x - 0.5 - pad)), y0 = Math.max(0, Math.trunc(m.y - 0.5 - pad));
+  const x1 = Math.min(W, Math.ceil(m.x + m.w - 0.5 + pad)), y1 = Math.min(H, Math.ceil(m.y + m.h - 0.5 + pad)), w = x1 - x0, h = y1 - y0;
+  S.fixing = { index: i, mask: m, bounds: [x0, y0, x1, y1], add: new Uint8Array(w * h), cut: new Uint8Array(w * h), view: S.view, overlay: new OffscreenCanvas(w, h) };
+  S.view = { x0, y0, x1, y1 }; S.selected = i;
+  $("fix-panel").classList.remove("hidden"); canvas.classList.add("paint"); rebuild(false);
+  say(`Specimen ${i + 1} is open for fixing. Paint green to add to the mask and red to cut it away, then click Apply fix.`);
+}
+function endFix() {
+  if (!S.fixing) return;
+  S.view = S.fixing.view; S.fixing = null;
+  $("fix-panel").classList.add("hidden"); canvas.classList.remove("paint"); draw();
+}
+const brush = () => +$("brush").value;
+$("brush").addEventListener("input", () => { $("brush-px").textContent = brush(); draw(); });
+function paintAt([x, y], last) { // stamp the brush along the stroke from the last point
+  const f = S.fixing, [x0, y0, x1, y1] = f.bounds, w = x1 - x0, h = y1 - y0, r = brush() / 2, add = document.querySelector("input[name=paint]:checked").value === "add";
+  const [on, off] = add ? [f.add, f.cut] : [f.cut, f.add], from = last || [x, y], steps = Math.max(1, Math.ceil(Math.hypot(x - from[0], y - from[1]) / Math.max(0.5, r / 2)));
+  for (let s = 0; s <= steps; s++) {
+    const cx = from[0] + ((x - from[0]) * s) / steps - x0, cy = from[1] + ((y - from[1]) * s) / steps - y0;
+    for (let py = Math.max(0, Math.floor(cy - r)); py <= Math.min(h - 1, Math.ceil(cy + r)); py++)
+      for (let px = Math.max(0, Math.floor(cx - r)); px <= Math.min(w - 1, Math.ceil(cx + r)); px++)
+        if ((px - cx) ** 2 + (py - cy) ** 2 <= Math.max(r * r, 0.25)) { on[py * w + px] = 1; off[py * w + px] = 0; }
+  }
+  f.last = [x, y];
+  const img = new ImageData(w, h), d = img.data;
+  for (let i = 0; i < w * h; i++) { const c = f.add[i] ? ADD_PAINT : f.cut[i] ? CUT_PAINT : null; if (c) { d[4 * i] = c[0]; d[4 * i + 1] = c[1]; d[4 * i + 2] = c[2]; d[4 * i + 3] = 150; } }
+  f.overlay.getContext("2d").putImageData(img, 0, 0); draw();
+}
+$("fix-clear").addEventListener("click", () => { if (S.fixing) { S.fixing.add.fill(0); S.fixing.cut.fill(0); S.fixing.overlay.getContext("2d").clearRect(0, 0, S.fixing.overlay.width, S.fixing.overlay.height); draw(); } });
+$("fix-cancel").addEventListener("click", () => { endFix(); say("Fix cancelled; the mask is unchanged."); });
+$("fix-apply").addEventListener("click", () => guard(applyFix));
+function applyFix() {
+  const f = S.fixing; if (!f) fail("Choose Fix a mask (brush and eraser) and click a mask first.");
+  const i = f.index;
+  if (S.specimens[i]?.mask !== f.mask) { endFix(); fail("The masks changed since this one was opened. Click the mask again."); }
+  if (!f.add.some(Boolean) && !f.cut.some(Boolean)) fail("Paint on the mask first: green adds to it, red cuts it away.");
+  const [x0, y0, x1, y1] = f.bounds, w = x1 - x0, h = y1 - y0;
+  const pieces = applyPaint(f.mask, { x: x0, y: y0, w, h, data: f.add }, { x: x0, y: y0, w, h, data: f.cut });
+  if (!pieces.length) fail("That would remove the whole mask. Use Remove a mask instead.");
+  remember();
+  const old = S.specimens[i];
+  S.specimens[i] = carryTag([old], specimen(pieces[0]));
+  for (const p of pieces.slice(1)) S.specimens.push(carryTag([old], specimen(p)));
+  countEdit("fixed"); if (pieces.length > 1) countEdit("split_off", pieces.length - 1);
+  endFix(); S.selected = i; rebuild();
+  const n = S.specimens.length, numbers = pieces.slice(1).map((_, k) => String(n - pieces.length + 2 + k));
+  let text = `Updated specimen ${i + 1}.`;
+  if (numbers.length === 1) text += ` The cut left 2 pieces, so the other one became specimen ${numbers[0]}.`;
+  else if (numbers.length) text += ` The cut left ${pieces.length} pieces, so the others became specimens ${listText(numbers)}.`;
+  say(`${text} ${plural(n, "specimen")} in the current review.`);
+}
+
+function classColor(name) { const k = S.classes.indexOf(name); return CLASS_COLORS[(k < 0 ? S.classes.length : k) % CLASS_COLORS.length]; }
+function renderClasses() {
+  if (!S.classes.includes(S.tagClass)) S.tagClass = S.classes[0];
+  $("classes").innerHTML = S.classes.map((c) => { const [r, g, b] = classColor(c);
+    return `<label><input type="radio" name="tag-class" value="${c.replace(/"/g, "&quot;")}"${c === S.tagClass ? " checked" : ""}><span class="swatch" style="background:rgb(${r},${g},${b})"></span>${c.replace(/</g, "&lt;")}</label>`; }).join("");
+  for (const r of document.querySelectorAll("input[name=tag-class]")) r.addEventListener("change", () => { S.tagClass = r.value; });
+}
+function tagCountsText() {
+  const tags = S.specimens.map((s) => s.tag || null), parts = S.classes.map((c) => [c, tags.filter((t) => t === c).length]).filter(([, n]) => n).map(([c, n]) => `${c} ${n}`);
+  return `Tagged so far: ${parts.length ? parts.join(", ") : "none"}; ${tags.filter((t) => !t).length} untagged.`;
+}
+function renderTagCounts() { $("tag-counts").textContent = S.specimens.length ? tagCountsText() : ""; }
+$("add-class").addEventListener("click", () => guard(() => {
+  const name = $("new-class").value.trim(); if (!name) fail("Type a class name first.");
+  const existing = S.classes.find((c) => c.toLowerCase() === name.toLowerCase());
+  if (existing) { S.tagClass = existing; renderClasses(); say(`"${existing}" is already a class.`); return; }
+  S.classes.push(name); S.tagClass = name; $("new-class").value = ""; renderClasses();
+  say(`Added the class "${name}". Click masks to tag them.`);
+}));
+function tagClick(i) {
+  const name = S.tagClass; if (!name) fail("Choose a class to tag with.");
+  if (i === null) fail("Click inside a mask to tag it.");
+  remember();
+  const s = S.specimens[i];
+  // A new object, so Undo brings the old tag back.
+  if (s.tag === name) { const { tag, ...rest } = s; void tag; S.specimens[i] = rest; } else S.specimens[i] = { ...s, tag: name };
+  S.selected = null; rebuild(); renderTagCounts();
+  say(`Specimen ${i + 1} ${s.tag === name ? `is no longer tagged ${name}` : `tagged ${name}`}. ${tagCountsText()}`);
+}
+
+$("remove-small").addEventListener("click", () => guard(() => {
+  if (!S.specimens.length) fail("Detect specimens first.");
+  const min = num("min-size"); if (!(min > 0)) fail("Enter a minimum size above 0 µm.");
+  const ppm = calibration(); if (!ppm) fail("Set the scale first: mark the scale bar and enter its length, or enter a known calibration.");
+  const small = new Set(rows().map((r, i) => [r.equivalent_diameter_mm * 1000, i]).filter(([d]) => d < min).map(([, i]) => i));
+  if (!small.size) { say(`No specimens are smaller than ${min} µm (equivalent diameter).`); return; }
+  remember(); S.specimens = S.specimens.filter((_, i) => !small.has(i)); S.selected = null;
+  S.sizeFilters.push({ min_equivalent_diameter_um: min, removed: small.size }); rebuild();
+  say(`Removed ${plural(small.size, "specimen")} smaller than ${min} µm (equivalent diameter); ${S.specimens.length} remain. Undo brings them back.`);
+}));
 
 // ---------- scale ----------
 function markScale(x, y) {
@@ -285,37 +444,106 @@ function checkScaleLength() {
 for (const id of ["scale-um", "known"]) $(id).addEventListener("input", () => { checkScaleLength(); renderTable(); renderScale(); });
 
 // ---------- measurements ----------
-function rows() {
-  const ppm = calibration() || 1, meta = { image_id: "", sample_id: "", species: "", depth_ccsf: null, Age_Ma: null };
-  return foramRows(S.specimens.map((s) => s.ring), ppm, meta, S.image.width, S.image.height);
+function rows(ppm = calibration() || 1, meta = { image_id: "", sample_id: "", species: "", depth_ccsf: null, Age_Ma: null }) {
+  const out = foramRows(S.specimens.map((s) => s.ring), ppm, meta, S.image.width, S.image.height);
+  if (anyTagged()) out.forEach((r, i) => { r.class = S.specimens[i].tag || ""; });
+  return out;
 }
+// The CSV's columns: a class column after foram_id once any specimen is tagged, as in the desktop app.
+const csvColumns = () => (anyTagged() ? [...COLUMNS.slice(0, COLUMNS.indexOf("foram_id") + 1), "class", ...COLUMNS.slice(COLUMNS.indexOf("foram_id") + 1)] : COLUMNS);
 function renderTable() {
   const table = $("table");
   if (!S.image || !S.specimens.length) { table.innerHTML = ""; $("table-note").textContent = ""; return; }
   const ppm = calibration(), data = rows(), edge = new Set(edgeSpecimens());
   const unit = { area: ppm ? " (mm²)" : " (px²)", length: ppm ? " (mm)" : " (px)", ratio: "" };
-  const head = ["#", ...(edge.size ? ["Edge"] : []), ...TABLE_COLUMNS.map(([, n, k]) => n + unit[k])];
+  const tagged = anyTagged(), head = ["#", ...(tagged ? ["Class"] : []), ...(edge.size ? ["Edge"] : []), ...TABLE_COLUMNS.map(([, n, k]) => n + unit[k])];
   const fmt = (v, k) => (k === "ratio" ? v.toFixed(3) : ppm ? v.toFixed(k === "area" ? 5 : 4) : (k === "area" ? v / 1e6 : v / 1e3).toFixed(k === "area" ? 0 : 1));
   table.innerHTML = `<thead><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>` +
-    data.map((r, i) => `<tr data-i="${i}"${i === S.selected ? ' class="sel"' : ""}><td>${i + 1}</td>${edge.size ? `<td>${edge.has(i) ? "yes" : ""}</td>` : ""}${TABLE_COLUMNS.map(([c, , k]) => `<td>${fmt(r[c], k)}</td>`).join("")}</tr>`).join("") + "</tbody>";
+    data.map((r, i) => `<tr data-i="${i}"${i === S.selected ? ' class="sel"' : ""}><td>${i + 1}</td>${tagged ? `<td style="text-align:left">${(r.class || "").replace(/</g, "&lt;")}</td>` : ""}${edge.size ? `<td>${edge.has(i) ? "yes" : ""}</td>` : ""}${TABLE_COLUMNS.map(([c, , k]) => `<td>${fmt(r[c], k)}</td>`).join("")}</tr>`).join("") + "</tbody>";
   $("table-note").textContent = ppm ? "" : "Sizes are in pixels until the scale is set.";
 }
 $("table").addEventListener("click", (e) => { const tr = e.target.closest("tr[data-i]"); if (tr) { S.selected = +tr.dataset.i; rebuild(false); } });
 
-function exportCSV() {
+function exportSetup() { // calibration, metadata, file-safe sample name and the measurement rows
   if (!S.specimens.length) fail("Detect specimens and keep at least one before exporting.");
   const ppm = calibration();
   if (!ppm) fail(S.points.length === 2 ? "Enter the scale bar's printed length in µm (or a known calibration) before exporting." : "Mark both scale-bar endpoints or enter a known calibration before exporting.");
   const imageId = S.image.name.replace(/\.[^.]+$/, ""), sample = $("sample").value.trim() || imageId;
   const value = (id) => { const v = $(id).value.trim(); if (v === "") return null; const x = Number(v); return Number.isFinite(x) ? x : v; };
   const meta = { image_id: imageId, sample_id: sample, species: $("species").value.trim(), depth_ccsf: value("depth"), Age_Ma: value("age") };
-  const csv = toCSV(foramRows(S.specimens.map((s) => s.ring), ppm, meta, S.image.width, S.image.height));
   const safe = sample.replace(/[^\w.-]+/g, "_").replace(/^[._]+|[._]+$/g, "") || "sample";
-  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = `SEF_${safe}_foram_data.csv`; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  return { ppm, meta, safe, data: rows(ppm, meta) };
+}
+function download(bytes, name, type) {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([bytes], { type })); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+function exportCSV() {
+  const { ppm, safe, data } = exportSetup(), csv = toCSV(data, csvColumns());
+  download(csv, `SEF_${safe}_foram_data.csv`, "text/csv");
   say(`Saved SEF_${safe}_foram_data.csv: ${plural(S.specimens.length, "specimen")}, ${(ppm * 1e-6).toFixed(4)} px per µm.`);
   return csv;
 }
+
+async function fileHash(file) {
+  if (!S.hashes.has(file)) S.hashes.set(file, await sha256(new Uint8Array(await file.arrayBuffer())));
+  return S.hashes.get(file);
+}
+function reviewCounts() { // as the desktop app's review_counts: masks are compared by identity
+  const kept = S.specimens.filter((s) => S.initial.has(s.mask)).length;
+  return { masks_after_segmentation: S.initial.size, kept_from_segmentation: kept, added_by_hand: S.specimens.length - kept, removed: S.initial.size - kept, exported: S.specimens.length };
+}
+async function processingLog(ppm, meta, n) {
+  const review = { ...reviewCounts(), size_filters: S.sizeFilters, mask_edits: { ...S.edits } };
+  if (anyTagged()) {
+    const tags = S.specimens.map((s) => s.tag || null), counts = {};
+    for (const c of S.classes) { const k = tags.filter((t) => t === c).length; if (k) counts[c] = k; }
+    review.classes = { defined: S.classes.slice(), counts, untagged: tags.filter((t) => !t).length };
+  }
+  const known = num("known");
+  const calibrationLog = known && known > 0 ? { method: "known calibration" } : { method: "scale bar", scale_bar_endpoints_px: S.points.map((p) => [...p]),
+    scale_bar_length_px: +barPx().toFixed(2), scale_bar_length_um: num("scale-um"), scale_bar_marked: S.scaleSource || "clicked" };
+  Object.assign(calibrationLog, { pixels_per_meter: ppm, pixels_per_um: ppm * 1e-6 });
+  const models = {};
+  for (const [role, key] of [["unet", "unet"], ["sam_encoder", "enc"], ["sam_decoder", "dec"]])
+    if (S.files[key]) models[role] = { file: S.files[key].name, bytes: S.files[key].size, sha256: await fileHash(S.files[key]) };
+  if (Object.keys(models).length) models.device = S.ep;
+  const log = { log_format: LOG_FORMAT, created: new Date().toISOString().replace(/\.\d+Z$/, "+00:00"),
+    software: { segmenteveryforam: APP_VERSION, onnxruntime_web: ORT_VERSION, browser: navigator.userAgent }, interface: "browser",
+    image: { file: S.image.name, width: S.image.width, height: S.image.height, sha256: S.imageFile ? await fileHash(S.imageFile) : null },
+    models: Object.keys(models).length ? models : null, segmentation: S.segmentation, review, calibration: calibrationLog,
+    sample: meta, export: { crops_and_masks: true, specimens: n } };
+  for (const k of Object.keys(log)) if (log[k] === null) delete log[k];
+  return JSON.stringify(log, null, 2) + "\n";
+}
+const stamp = (d) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "");
+
+// The desktop app's ZIP: measurements, summary, figures, label mask, crops and masks with a manifest, processing log.
+async function exportZip() {
+  const { ppm, meta, safe, data } = exportSetup(), { rgb, rgba, width: W, height: H, name } = S.image, n = data.length;
+  S.busy = true; refreshButtons(); say("Preparing the ZIP…"); await tick();
+  const files = [{ name: "foram_data.csv", data: toCSV(data, csvColumns()) }, { name: "foram_summary.csv", data: summaryCSV(sampleSummary(data), pyFloat) }];
+  files.push({ name: "size_distribution.png", data: await sizeHistogram(data.map((r) => r.max_feret_diameter_mm * 1000), "Max Feret diameter (µm)") });
+  const masks = S.specimens.map((s) => s.mask), colors = S.specimens.map((s, i) => specimenColor(s, i));
+  files.push({ name: "labelled_specimens.png", data: await labelledFigure(rgba, W, H, masks, colors, masks.map(labelPoint), `${meta.sample_id}: ${n} specimens, numbered by foram_id`) });
+  files.push({ name: `${meta.image_id}_labels.png`, data: await encodePNG(labelImage16(masks, W, H), W, H, 1, 16) });
+  const now = new Date(), folder = `specimens/${name.replace(/\.[^.]+$/, "")}_${stamp(now)}_${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
+  const field = (v) => { const t = v === null || v === undefined ? "" : String(v); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const manifest = ["foram_id,sample_id,image_id,source_image,morphometrics_csv,crop_file,mask_file,x_min,y_min,x_max_exclusive,y_max_exclusive"];
+  for (let i = 0; i < n; i++) {
+    if (i % 10 === 0) { say(`Preparing the ZIP: specimen ${i + 1} of ${n}…`); await tick(); }
+    const id = String(i + 1).padStart(4, "0"), b = cropBounds(masks[i], W, H), p = cropPair(rgb, W, masks[i], b);
+    files.push({ name: `${folder}/foram_${id}.png`, data: await encodePNG(p.crop, p.w, p.h, 3) }, { name: `${folder}/foram_${id}_mask.png`, data: await encodePNG(p.mask, p.w, p.h, 1) });
+    manifest.push([i + 1, meta.sample_id, meta.image_id, name, "foram_data.csv", `foram_${id}.png`, `foram_${id}_mask.png`, ...b].map(field).join(","));
+  }
+  files.push({ name: `${folder}/manifest.csv`, data: manifest.join("\n") + "\n" });
+  files.push({ name: "processing_log.json", data: await processingLog(ppm, meta, n) });
+  const zip = await makeZip(files, now);
+  download(zip, `SEF_${safe}.zip`, "application/zip");
+  say(`Saved SEF_${safe}.zip: measurements, summary statistics, crops, masks, figures and the processing log for ${plural(n, "specimen")}. Calibration: ${(ppm * 1e-6).toFixed(4)} px per µm.`);
+  return { files, zip };
+}
+$("export-zip").addEventListener("click", () => guard(exportZip));
 $("export").addEventListener("click", () => guard(exportCSV));
 
 // ---------- drawing ----------
@@ -324,12 +552,12 @@ function rebuild(full = true) { // redraw the masks onto the full-size picture, 
   const { width: W, height: H, rgba } = S.image;
   if (!S.base || S.base.width !== W || S.base.height !== H) S.base = new OffscreenCanvas(W, H);
   const out = new ImageData(new Uint8ClampedArray(rgba), W, H), d = out.data;
-  S.specimens.forEach(({ mask: m }, n) => {
-    const [r, g, b] = n === S.selected ? SELECTED : COLORS[n % COLORS.length];
+  S.specimens.forEach((s, n) => {
+    const m = s.mask, [r, g, b] = n === S.selected ? SELECTED : specimenColor(s, n);
     for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) {
       if (!m.data[y * m.w + x]) continue;
       const edge = y === 0 || x === 0 || y === m.h - 1 || x === m.w - 1 || !m.data[(y - 1) * m.w + x] || !m.data[(y + 1) * m.w + x] || !m.data[y * m.w + x - 1] || !m.data[y * m.w + x + 1];
-      const p = ((y + m.y) * W + x + m.x) * 4, a = edge ? 1 : n === S.selected ? 0.45 : 0.28;
+      const p = ((y + m.y) * W + x + m.x) * 4, a = edge ? 1 : n === S.selected ? (S.fixing ? 0.12 : 0.45) : 0.28; // see-through while painting
       d[p] = d[p] * (1 - a) + r * a; d[p + 1] = d[p + 1] * (1 - a) + g * a; d[p + 2] = d[p + 2] * (1 - a) + b * a;
     }
   });
@@ -339,6 +567,8 @@ function rebuild(full = true) { // redraw the masks onto the full-size picture, 
   $("count").textContent = S.specimens.length ? `${plural(S.specimens.length, "specimen")}` : "";
   void full;
 }
+// Review colours, or class colours once any specimen is tagged (untagged ones grey), as in the desktop app.
+function specimenColor(s, n) { return anyTagged() ? (s.tag ? classColor(s.tag) : UNTAGGED_COLOR) : COLORS[n % COLORS.length]; }
 function draw() {
   if (!S.image || !S.base) return;
   // Fit the view in the column and in about 80 % of the window's height, so the whole picture is on screen.
@@ -357,6 +587,11 @@ function draw() {
     if (pts.length === 2) { g.beginPath(); g.moveTo(...pts[0]); g.lineTo(...pts[1]); g.stroke(); }
     for (const [x, y] of pts) { g.beginPath(); g.arc(x, y, 4 * dpr, 0, 2 * Math.PI); g.fill(); }
   }
+  if (S.fixing) {
+    const f = S.fixing, [x0, y0, x1, y1] = f.bounds, [ox, oy] = P(x0 - 0.5, y0 - 0.5);
+    g.imageSmoothingEnabled = false; g.drawImage(f.overlay, ox, oy, (x1 - x0) * k, (y1 - y0) * k);
+    if (f.cursor) { const [cx, cy] = P(...f.cursor); g.strokeStyle = "#fff"; g.lineWidth = 1.5 * dpr; g.beginPath(); g.arc(cx, cy, Math.max(2, (brush() / 2) * k), 0, 2 * Math.PI); g.stroke(); }
+  }
   if (S.drag) {
     const [ax, ay] = P(...S.drag.a), [bx, by] = P(...S.drag.b);
     g.strokeStyle = "#ffd400"; g.lineWidth = 2 * dpr; g.setLineDash([6 * dpr, 4 * dpr]); g.strokeRect(ax, ay, bx - ax, by - ay); g.setLineDash([]);
@@ -372,6 +607,7 @@ function refreshButtons() {
   const models = ["unet", "enc", "dec"].every((r) => S.files[r]);
   $("detect").disabled = S.busy || !models || !S.image;
   $("export").disabled = S.busy || !S.specimens.length;
+  $("export-zip").disabled = S.busy || !S.specimens.length;
 }
 async function guard(fn) {
   try { await fn(); } catch (e) { if (!e.shown) { console.error(e); say("Something went wrong: " + (e && e.message ? e.message : e), "error"); } }
@@ -379,7 +615,7 @@ async function guard(fn) {
 }
 
 // Hooks for automated tests: load outlines from a label image instead of detecting.
-window.SEF = { state: S, rebuild, exportCSV, onClick, parseNumbers, maskAt,
+window.SEF = { state: S, rebuild, exportCSV, exportZip, onClick, parseNumbers, maskAt, startFix, paintAt, applyFix, endFix,
   loadLabels(labels) { // labels: Uint16Array H*W, 0 = background
     const { width: W, height: H } = S.image, out = [];
     let n = 0; for (let i = 0; i < labels.length; i++) if (labels[i] > n) n = labels[i];
@@ -392,5 +628,5 @@ window.SEF = { state: S, rebuild, exportCSV, onClick, parseNumbers, maskAt,
       const mask = largestComponent({ x: x0, y: y0, w, h, data, area });
       out.push({ score: 1, box: [x0, y0, x1, y1], mask, ring: traceRing(mask) });
     }
-    S.specimens = out; S.initialCount = out.length; rebuild();
+    S.specimens = out; S.initialCount = out.length; S.initial = new Set(out.map((s) => s.mask)); rebuild();
   } };

@@ -3,13 +3,18 @@
 SEF's detection, review and measurements running in the visitor's browser with
 ONNX Runtime Web: no install, no GPU server, and images never leave the computer.
 
-**Stage 1 (this version):** detection (U-Net, then SAM 2.1 Tiny on each box, the
-pile rule and SEF's other mask rules), review (inspect, zoom, remove by click or
-by number, remove edge specimens, add a specimen with a box, undo), scale-bar
-detection and marking, and `foram_data.csv` in the desktop app's format.
-Stage 2: split, merge, brush, class tags and the full ZIP export. Stage 3:
-hosting (page on GitHub Pages, models on Hugging Face), model caching, a
-background worker.
+**Stage 1:** detection (U-Net, then SAM 2.1 Tiny on each box, the pile rule and
+SEF's other mask rules), review (inspect, zoom, remove by click or by number,
+remove edge specimens, add a specimen with a box, undo), scale-bar detection and
+marking, and `foram_data.csv` in the desktop app's format.
+**Stage 2 (this version):** merge two masks, split touching specimens, fix a
+mask with a brush (green adds, red cuts), class tags (a `class` column and
+per-class summary rows), remove specimens below a minimum size, and the desktop
+app's whole ZIP: `foram_data.csv`, `foram_summary.csv`, the 16-bit label mask,
+specimen crops and masks with `manifest.csv`, `labelled_specimens.png`,
+`size_distribution.png` and `processing_log.json`.
+Stage 3: hosting (page on GitHub Pages, models on Hugging Face), model caching,
+a background worker.
 
 ## Use it
 
@@ -28,8 +33,16 @@ reference data from SEF):
 | `sef_core.mjs` | `predict_image`, `predict_with_box_prompts`, `remove_nested_polygons` | example 3: same 36 boxes, U-Net probabilities within 3e-6, SAM input within 1e-6; pile rule identical on test masks; on the author's laptop the same outlines as the desktop app to the pixel |
 | `sef_measure.mjs` | rasterio outlines, `Grain.measure`, `get_foram_morphometrics`, `touches_edge` | examples 1-3 (55 specimens): every measurement within 2e-12 |
 | `sef_scalebar.mjs` | `find_scale_bars`, `snap_to_scale_bar` | six images, identical candidates |
-| `index.html` | the web app | example 3's desktop outlines give the desktop app's `foram_data.csv` (same columns and rows, values within 2e-12) |
+| `sef_edit.mjs` | `split_mask`, `merge_polygons`, `apply_fix` | split: the same decision as Python in six cases (two, three and unequal touching disks split; a disk, a disk with a bump and a real shell not); merge: the same decision at 0, 4, 12 and 40 px gaps, areas within 1.5 %; brush cuts, adds, drops crumbs under 5 % |
+| `sef_export.mjs` | `summarize_foram_morphometrics`, `save_label_png`, `export_specimens`, `plot_size_distribution`'s bins | summary of example 3, untagged and with four classes: every value within 4e-16; label mask identical to the desktop's `labels.png`; all 30 crops and masks identical to `export_specimens`; histogram bins identical to numpy's |
+| `index.html` | the web app | example 3's desktop outlines give the desktop app's `foram_data.csv` (same columns and rows, values within 2e-12); in headless Chrome every stage 2 tool runs without errors and both ZIPs (unedited and edited, tagged) open, with the checks above holding for the files inside |
 
 Differences from the desktop app: "Add a specimen with a box" uses the best of
 SAM's three masks, as detection does (the desktop tool asks for one mask), and
-browsers open PNG and JPEG but not TIFF.
+browsers open PNG and JPEG but not TIFF. The browser keeps each mask as pixels,
+where the desktop app keeps a simplified polygon, so masks made by split, merge
+or the brush differ slightly from the desktop's (merged masks up to 1.5 % in
+area, split pieces about 0.96 IoU); unedited masks are identical. The ZIP has no
+`segmentation_steps.png`, the point-click "Add" tool and the measurement range
+filter are not in the browser yet, and the processing log names the browser
+build and ONNX Runtime Web in place of Python package versions.

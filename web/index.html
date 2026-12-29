@@ -36,13 +36,18 @@
   th, td { text-align:right; padding:4px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
   th { color:var(--muted); font-weight:600; position:sticky; top:0; background:var(--panel); }
   tr.sel td { background:#3a3320; } tbody tr { cursor:pointer; }
+  .sub { border-top:1px solid var(--line); margin-top:10px; padding-top:8px; }
+  .classes label { display:inline-flex; align-items:center; gap:6px; margin:3px 12px 3px 0; }
+  .swatch { display:inline-block; width:11px; height:11px; border-radius:3px; margin-right:4px; vertical-align:-1px; }
+  input#new-class { background:#0c0e12; color:var(--text); border:1px solid var(--line); border-radius:7px; padding:6px 8px; font:inherit; }
+  #view.paint { cursor:none; }
   .hidden { display:none; } #count { color:var(--muted); font-weight:600; }
 </style>
 </head>
 <body>
 <main>
   <h1>SegmentEveryForam in the browser</h1>
-  <p class="lead">Finds and measures every foraminifer in a microscope image, on this computer. Nothing is uploaded. Test build (stage 1).</p>
+  <p class="lead">Finds and measures every foraminifer in a microscope image, on this computer. Nothing is uploaded. Test build (stage 2).</p>
 
   <div class="setup">
     <div class="card">
@@ -69,10 +74,28 @@
         <label><input type="radio" name="tool" value="zoom"> Zoom in where you click</label>
         <label><input type="radio" name="tool" value="remove"> Remove a mask</label>
         <label><input type="radio" name="tool" value="box"> Add a specimen with a box</label>
+        <label><input type="radio" name="tool" value="merge"> Merge two masks</label>
+        <label><input type="radio" name="tool" value="split"> Split touching specimens</label>
+        <label><input type="radio" name="tool" value="fix"> Fix a mask (brush and eraser)</label>
+        <label><input type="radio" name="tool" value="tag"> Tag specimens with a class</label>
         <label><input type="radio" name="tool" value="scale"> Mark scale-bar endpoints</label>
+        <div id="fix-panel" class="sub hidden">
+          <div class="note">Paint on the zoomed mask: green adds to it, red cuts it away. Pieces left by a cut become specimens of their own.</div>
+          <div class="row" style="margin-top:6px"><label><input type="radio" name="paint" value="add" checked> <span class="swatch" style="background:#00c853"></span>Add</label><label><input type="radio" name="paint" value="cut"> <span class="swatch" style="background:#ff1744"></span>Cut</label>
+            <label>Brush <input type="range" id="brush" min="1" max="40" value="6" style="width:90px; vertical-align:middle"> <span id="brush-px">6</span> px</label></div>
+          <div class="row"><button id="fix-apply">Apply fix</button><button class="secondary" id="fix-clear">Clear strokes</button><button class="secondary" id="fix-cancel">Cancel</button></div>
+        </div>
+        <div id="tag-panel" class="sub hidden">
+          <div class="note">Click masks to tag them with the class chosen here. Click a tagged mask again with the same class to untag it.</div>
+          <div id="classes" class="classes"></div>
+          <div class="row" style="margin-top:4px"><input id="new-class" placeholder="New class, e.g. Globigerinoides ruber" style="flex:1; min-width:0"><button class="secondary" id="add-class">Add class</button></div>
+          <div class="note" id="tag-counts"></div>
+        </div>
         <div class="row"><button class="secondary" id="zoom-out">Zoom out</button><button class="secondary" id="whole">Whole image</button><button class="secondary" id="undo">Undo</button></div>
         <label class="field"><span>Remove by number (for example 3, 5-7)</span><input id="numbers"></label>
         <div class="row" style="margin-top:0"><button class="secondary" id="remove-numbers">Remove these</button><button class="secondary" id="remove-edge">Remove edge specimens</button></div>
+        <label class="field"><span>Minimum size (µm, equivalent diameter)</span><input id="min-size" inputmode="decimal"></label>
+        <div class="row" style="margin-top:0"><button class="secondary" id="remove-small">Remove smaller specimens</button></div>
       </div>
       <div class="card">
         <h2>Scale</h2>
@@ -87,7 +110,8 @@
         <label class="field"><span>Species</span><input id="species"></label>
         <label class="field"><span>Depth (CCSF)</span><input id="depth" inputmode="decimal"></label>
         <label class="field"><span>Age (Ma)</span><input id="age" inputmode="decimal"></label>
-        <div class="row"><button id="export" disabled>Download measurements (CSV)</button></div>
+        <div class="row"><button id="export-zip" disabled>Download everything (ZIP)</button><button class="secondary" id="export" disabled>Measurements only (CSV)</button></div>
+        <div class="note">The ZIP holds foram_data.csv, foram_summary.csv, a 16-bit label mask, specimen crops and masks with a manifest, two figures and processing_log.json.</div>
       </div>
     </div>
     <div>
@@ -727,13 +751,439 @@ function snapToScaleBar(candidates, x, y, radius = 25) {
   return best && bd <= radius ? [best[0], best[1]] : [x, y];
 }
 
+/* ---- sef_edit.mjs ---- */
+// Editing masks: split touching specimens, merge two masks, apply brush strokes.
+// Follows web_app.split_mask, merge_polygons and apply_fix, on pixel masks {x, y, w, h, data, area}.
+
+const SPLIT_DEPTH = 0.12, SPLIT_MIN_SIZE = 0.3, MIN_PIECE_FRACTION = 0.05;
+
+// Exact Euclidean distance from each pixel to the nearest pixel where `on` is 0
+// (scipy.ndimage.distance_transform_edt), by Felzenszwalb and Huttenlocher's two passes.
+function distanceTransform(on, w, h) {
+  const INF = 1e20, f = new Float64Array(Math.max(w, h)), d = new Float64Array(Math.max(w, h));
+  const v = new Int32Array(Math.max(w, h)), z = new Float64Array(Math.max(w, h) + 1);
+  const grid = new Float64Array(w * h);
+  for (let i = 0; i < w * h; i++) grid[i] = on[i] ? INF : 0;
+  const pass = (n, get, set) => {
+    for (let q = 0; q < n; q++) f[q] = get(q);
+    let k = 0; v[0] = 0; z[0] = -INF; z[1] = INF;
+    for (let q = 1; q < n; q++) {
+      let s = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+      while (s <= z[k]) { k--; s = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]); }
+      k++; v[k] = q; z[k] = s; z[k + 1] = INF;
+    }
+    k = 0;
+    for (let q = 0; q < n; q++) { while (z[k + 1] < q) k++; d[q] = (q - v[k]) ** 2 + f[v[k]]; }
+    for (let q = 0; q < n; q++) set(q, d[q]);
+  };
+  for (let x = 0; x < w; x++) pass(h, (y) => grid[y * w + x], (y, val) => { grid[y * w + x] = val; });
+  for (let y = 0; y < h; y++) pass(w, (x) => grid[y * w + x], (x, val) => { grid[y * w + x] = val; });
+  for (let i = 0; i < w * h; i++) grid[i] = Math.sqrt(grid[i]);
+  return grid;
+}
+
+// Greyscale reconstruction by dilation of `marker` under `mask`, 8-connected (skimage.morphology.reconstruction).
+function reconstruct(marker, mask, w, h) {
+  const r = Float64Array.from(marker);
+  for (let i = 0; i < r.length; i++) if (r[i] > mask[i]) r[i] = mask[i];
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { // forward: neighbours above and to the left
+      const i = y * w + x; let m = r[i];
+      if (x > 0) m = Math.max(m, r[i - 1]);
+      if (y > 0) { m = Math.max(m, r[i - w]); if (x > 0) m = Math.max(m, r[i - w - 1]); if (x < w - 1) m = Math.max(m, r[i - w + 1]); }
+      m = Math.min(m, mask[i]); if (m > r[i]) { r[i] = m; changed = true; }
+    }
+    for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) { // backward: below and to the right
+      const i = y * w + x; let m = r[i];
+      if (x < w - 1) m = Math.max(m, r[i + 1]);
+      if (y < h - 1) { m = Math.max(m, r[i + w]); if (x < w - 1) m = Math.max(m, r[i + w + 1]); if (x > 0) m = Math.max(m, r[i + w - 1]); }
+      m = Math.min(m, mask[i]); if (m > r[i]) { r[i] = m; changed = true; }
+    }
+  }
+  return r;
+}
+
+// Regional maxima at least h high (skimage.morphology.h_maxima for a float image).
+function hMaxima(img, w, h, depth) {
+  let lo = Infinity, hi = -Infinity;
+  for (const v of img) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  const out = new Uint8Array(w * h);
+  if (depth > hi - lo) return out;
+  const shifted = new Float64Array(img.length);
+  for (let i = 0; i < img.length; i++) shifted[i] = img[i] - depth - 2 * 1e-15 * Math.abs(img[i]); // 2 * np.finfo(float64).resolution * |image|
+  const rec = reconstruct(shifted, img, w, h);
+  for (let i = 0; i < img.length; i++) out[i] = img[i] - rec[i] >= depth ? 1 : 0;
+  return out;
+}
+
+// 4-connected labels in raster order (scipy.ndimage.label).
+function label4(on, w, h) {
+  const lab = new Int32Array(w * h), stack = [];
+  let n = 0;
+  for (let i = 0; i < on.length; i++) {
+    if (!on[i] || lab[i]) continue;
+    n++; lab[i] = n; stack.push(i);
+    while (stack.length) {
+      const p = stack.pop(), y = (p / w) | 0, x = p - y * w;
+      for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, y > 0 ? p - w : -1, y < h - 1 ? p + w : -1])
+        if (q >= 0 && on[q] && !lab[q]) { lab[q] = n; stack.push(q); }
+    }
+  }
+  return { lab, n };
+}
+
+// Marker watershed on `cost` inside `inside`, 4-connected, leaving a one-pixel dividing line (label 0)
+// where two basins meet (skimage.segmentation.watershed(..., watershed_line=True)).
+function watershed(cost, markers, inside, w, h) {
+  const out = Int32Array.from(markers), heap = [];
+  let age = 0;
+  const push = (v, a, i) => { heap.push([v, a, i]); let c = heap.length - 1; while (c > 0) { const p = (c - 1) >> 1; if (less(heap[c], heap[p])) { [heap[c], heap[p]] = [heap[p], heap[c]]; c = p; } else break; } };
+  const less = (a, b) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
+  const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let c = 0; for (;;) { const l = 2 * c + 1, r = l + 1; let m = c; if (l < heap.length && less(heap[l], heap[m])) m = l; if (r < heap.length && less(heap[r], heap[m])) m = r; if (m === c) break; [heap[c], heap[m]] = [heap[m], heap[c]]; c = m; } } return top; };
+  const nb = (i) => { const y = (i / w) | 0, x = i - y * w; return [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1]; };
+  const LINE = -1;
+  for (let i = 0; i < out.length; i++) if (out[i] > 0) push(cost[i], 0, i);
+  while (heap.length) {
+    const [, , i] = pop();
+    const own = out[i];
+    if (own <= 0) continue;
+    if (markers[i] === 0) { // a flooded pixel touching another basin becomes part of the line
+      if (nb(i).some((q) => q >= 0 && out[q] > 0 && out[q] !== own)) { out[i] = LINE; continue; }
+    }
+    for (const q of nb(i)) if (q >= 0 && inside[q] && out[q] === 0) { out[q] = own; push(cost[q], ++age, q); }
+  }
+  for (let i = 0; i < out.length; i++) if (out[i] < 0) out[i] = 0;
+  return out;
+}
+
+function trimmed(win, on) { // a window mask -> the mask of its largest 4-connected part, trimmed to its pixels
+  const { lab, n } = label4(on, win.w, win.h);
+  if (!n) return null;
+  const area = new Int32Array(n + 1);
+  for (const v of lab) if (v) area[v]++;
+  let best = 1; for (let k = 2; k <= n; k++) if (area[k] > area[best]) best = k;
+  let x0 = win.w, y0 = win.h, x1 = -1, y1 = -1;
+  for (let i = 0; i < lab.length; i++) if (lab[i] === best) { const y = (i / win.w) | 0, x = i - y * win.w; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  const w = x1 - x0 + 1, h = y1 - y0 + 1, data = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) data[y * w + x] = lab[(y + y0) * win.w + x + x0] === best ? 1 : 0;
+  return { x: win.x + x0, y: win.y + y0, w, h, data, area: area[best] };
+}
+
+// All 4-connected parts of a window mask, largest first.
+function parts(win, on) { // every 4-connected part, largest first
+  const { lab, n } = label4(on, win.w, win.h), box = [];
+  for (let k = 0; k <= n; k++) box.push([win.w, win.h, -1, -1, 0]);
+  for (let i = 0; i < lab.length; i++) {
+    const k = lab[i]; if (!k) continue;
+    const y = (i / win.w) | 0, x = i - y * win.w, b = box[k];
+    if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y; b[4]++;
+  }
+  const out = [];
+  for (let k = 1; k <= n; k++) {
+    const [x0, y0, x1, y1, area] = box[k], w = x1 - x0 + 1, h = y1 - y0 + 1, data = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) data[y * w + x] = lab[(y + y0) * win.w + x + x0] === k ? 1 : 0;
+    out.push({ x: win.x + x0, y: win.y + y0, w, h, data, area });
+  }
+  return out.sort((a, b) => b.area - a.area);
+}
+
+// The mask placed in a window padded by `pad` pixels.
+function windowOf(m, pad) {
+  const w = m.w + 2 * pad, h = m.h + 2 * pad, on = new Uint8Array(w * h);
+  for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) on[(y + pad) * w + x + pad] = m.data[y * m.w + x];
+  return { win: { x: m.x - pad, y: m.y - pad, w, h }, on };
+}
+
+// Split a mask covering touching specimens along the narrow necks between them.
+// Returns the pieces, largest first, or [] when there is no clear neck.
+function splitMask(m) {
+  const { win, on } = windowOf(m, 2), { w, h } = win;
+  const dist = distanceTransform(on, w, h);
+  let widest = 0; for (const v of dist) if (v > widest) widest = v;
+  if (widest < 3) return [];
+  const { lab: peaks, n } = label4(hMaxima(dist, w, h, SPLIT_DEPTH * widest), w, h);
+  const heights = new Float64Array(n + 1);
+  for (let i = 0; i < peaks.length; i++) if (peaks[i] && dist[i] > heights[peaks[i]]) heights[peaks[i]] = dist[i];
+  const keep = []; for (let k = 1; k <= n; k++) if (heights[k] >= SPLIT_MIN_SIZE * widest) keep.push(k);
+  if (keep.length < 2) return [];
+  const keepSet = new Set(keep), markers = new Int32Array(peaks.length), cost = new Float64Array(dist.length);
+  for (let i = 0; i < peaks.length; i++) { markers[i] = keepSet.has(peaks[i]) ? peaks[i] : 0; cost[i] = -dist[i]; }
+  const basins = watershed(cost, markers, on, w, h);
+  let pieces = [];
+  for (const k of keep) {
+    const one = new Uint8Array(basins.length); for (let i = 0; i < basins.length; i++) one[i] = basins[i] === k ? 1 : 0;
+    const p = trimmed(win, one); if (p) pieces.push(p);
+  }
+  pieces.sort((a, b) => b.area - a.area);
+  pieces = pieces.filter((p) => p.area >= MIN_PIECE_FRACTION * m.area);
+  return pieces.length > 1 ? pieces : [];
+}
+
+// Join two masks into one, closing a gap of up to `maxGap` pixels: grow both by the gap, join, shrink back.
+// Returns null when they are further apart than that.
+function mergeMasks(a, b, maxGap = 16) {
+  const pad = maxGap + 2, x0 = Math.min(a.x, b.x) - pad, y0 = Math.min(a.y, b.y) - pad;
+  const w = Math.max(a.x + a.w, b.x + b.w) + pad - x0, h = Math.max(a.y + a.h, b.y + b.h) + pad - y0;
+  const win = { x: x0, y: y0, w, h }, union = new Uint8Array(w * h);
+  for (const m of [a, b]) for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) if (m.data[y * m.w + x]) union[(y + m.y - y0) * w + x + m.x - x0] = 1;
+  const one = (on) => label4(on, w, h).n === 1;
+  if (one(union)) return trimmed(win, union);
+  const outside = new Uint8Array(w * h); for (let i = 0; i < union.length; i++) outside[i] = union[i] ? 0 : 1;
+  const toMask = distanceTransform(outside, w, h); // distance from each pixel to the masks
+  for (let gap = 1; gap <= maxGap; gap *= 2) {
+    const grown = new Uint8Array(w * h); for (let i = 0; i < grown.length; i++) grown[i] = toMask[i] <= gap ? 1 : 0;
+    const toEdge = distanceTransform(grown, w, h); // shrink back: keep pixels more than `gap` inside the grown shape
+    const closed = new Uint8Array(w * h); for (let i = 0; i < closed.length; i++) closed[i] = toEdge[i] > gap || union[i] ? 1 : 0;
+    if (one(closed)) return trimmed(win, closed);
+  }
+  return null;
+}
+
+// Brush strokes on a mask: `add` and `cut` are window masks {x, y, w, h, data}. Returns the pieces, largest first,
+// without crumbs under MIN_PIECE_FRACTION of the largest; [] when nothing is left.
+function applyPaint(m, add, cut) {
+  const x0 = Math.min(m.x, add.x), y0 = Math.min(m.y, add.y);
+  const w = Math.max(m.x + m.w, add.x + add.w) - x0, h = Math.max(m.y + m.h, add.y + add.h) - y0;
+  const on = new Uint8Array(w * h);
+  for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) if (m.data[y * m.w + x]) on[(y + m.y - y0) * w + x + m.x - x0] = 1;
+  for (const [src, val] of [[add, 1], [cut, 0]]) for (let y = 0; y < src.h; y++) for (let x = 0; x < src.w; x++) {
+    if (!src.data[y * src.w + x]) continue;
+    const X = x + src.x - x0, Y = y + src.y - y0; if (X >= 0 && Y >= 0 && X < w && Y < h) on[Y * w + X] = val;
+  }
+  const pieces = parts({ x: x0, y: y0, w, h }, on);
+  return pieces.filter((p) => p.area >= MIN_PIECE_FRACTION * (pieces[0]?.area || 0));
+}
+
+// A point well inside the mask (the pixel furthest from its edge), for writing the specimen's number.
+function labelPoint(m) {
+  const { win, on } = windowOf(m, 1), dist = distanceTransform(on, win.w, win.h);
+  let best = 0; for (let i = 1; i < dist.length; i++) if (dist[i] > dist[best]) best = i;
+  return [win.x + (best % win.w), win.y + ((best / win.w) | 0)];
+}
+
+/* ---- sef_export.mjs ---- */
+// The export: summary statistics (summarize_foram_morphometrics), PNG and ZIP files, and figures.
+
+const METRICS = ["area_mm2", "perimeter_mm", "major_diameter_mm", "minor_diameter_mm", "equivalent_diameter_mm",
+  "aspect_ratio", "elongation", "roundness", "circularity", "perimeter_area_ratio", "max_feret_diameter_mm", "min_feret_diameter_mm"];
+
+function quantile(sorted, q) { // pandas' default linear interpolation
+  const pos = (sorted.length - 1) * q, lo = Math.floor(pos), hi = Math.ceil(pos);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+}
+
+// One row per group (all rows when groupBy is null) with counts and the statistics of each metric.
+function summarize(rows, groupBy = null) {
+  const groups = new Map();
+  if (!groupBy) groups.set(null, rows);
+  else for (const r of rows) { const k = r[groupBy]; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); } // first-seen order, like sort=False
+  const out = [];
+  for (const [key, group] of groups) {
+    const row = {};
+    if (groupBy) row[groupBy] = key;
+    row.n_specimens = group.length;
+    row.image_ids = [...new Set(group.map((r) => r.image_id).filter((v) => v !== null && v !== undefined).map(String))].sort().join(",");
+    for (const m of METRICS) {
+      const v = group.map((r) => r[m]).filter((x) => Number.isFinite(x));
+      if (!v.length) { for (const s of ["mean", "median", "std", "p25", "p75", "p95", "iqr"]) row[`${s}_${m}`] = NaN; continue; }
+      const sorted = v.slice().sort((a, b) => a - b), n = v.length, mean = v.reduce((a, b) => a + b, 0) / n;
+      row[`mean_${m}`] = mean;
+      row[`median_${m}`] = quantile(sorted, 0.5);
+      row[`std_${m}`] = n > 1 ? Math.sqrt(v.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1)) : NaN;
+      const p25 = quantile(sorted, 0.25), p75 = quantile(sorted, 0.75);
+      row[`p25_${m}`] = p25; row[`p75_${m}`] = p75; row[`p95_${m}`] = quantile(sorted, 0.95); row[`iqr_${m}`] = p75 - p25;
+    }
+    out.push(row);
+  }
+  return out;
+}
+
+const summaryColumns = (rows) => Object.keys(rows[0] || {});
+
+// ---------- PNG ----------
+const CRC_TABLE = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(bytes, crc = 0) { let c = crc ^ 0xffffffff; for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+
+async function compress(bytes, format) {
+  const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream(format));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+// PNG of a greyscale (channels 1) or RGB (channels 3) image; depth 8 or 16 (16 for greyscale only, big-endian).
+async function encodePNG(pixels, width, height, channels, depth = 8) {
+  const bpp = channels * (depth / 8), stride = width * bpp, raw = new Uint8Array((stride + 1) * height);
+  for (let y = 0; y < height; y++) {
+    const o = y * (stride + 1) + 1;
+    if (depth === 8) raw.set(pixels.subarray(y * stride, (y + 1) * stride), o);
+    else for (let x = 0; x < width; x++) { const v = pixels[y * width + x]; raw[o + 2 * x] = v >> 8; raw[o + 2 * x + 1] = v & 255; }
+  }
+  const idat = await compress(raw, "deflate");
+  const chunk = (type, data) => {
+    const out = new Uint8Array(12 + data.length), dv = new DataView(out.buffer);
+    dv.setUint32(0, data.length); for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+    out.set(data, 8); dv.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length))); return out;
+  };
+  const ihdr = new Uint8Array(13), dv = new DataView(ihdr.buffer);
+  dv.setUint32(0, width); dv.setUint32(4, height); ihdr[8] = depth; ihdr[9] = channels === 3 ? 2 : 0;
+  const parts = [new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", idat), chunk("IEND", new Uint8Array())];
+  return concat(parts);
+}
+
+function concat(parts) { const n = parts.reduce((a, p) => a + p.length, 0), out = new Uint8Array(n); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out; }
+
+// ---------- ZIP ----------
+// files: [{name, data: Uint8Array | string}]. Deflated entries, UTF-8 names, local time stamps.
+async function makeZip(files, date = new Date()) {
+  const enc = new TextEncoder(), local = [], central = [];
+  const time = (date.getHours() << 11) | (date.getMinutes() << 5) | (date.getSeconds() >> 1);
+  const day = ((date.getFullYear() - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate();
+  let offset = 0;
+  for (const f of files) {
+    const data = typeof f.data === "string" ? enc.encode(f.data) : f.data, name = enc.encode(f.name);
+    const packed = await compress(data, "deflate-raw"), crc = crc32(data);
+    const head = new Uint8Array(30 + name.length), h = new DataView(head.buffer);
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 8, true);
+    h.setUint16(10, time, true); h.setUint16(12, day, true); h.setUint32(14, crc, true);
+    h.setUint32(18, packed.length, true); h.setUint32(22, data.length, true); h.setUint16(26, name.length, true); head.set(name, 30);
+    const cd = new Uint8Array(46 + name.length), c = new DataView(cd.buffer);
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(10, 8, true);
+    c.setUint16(12, time, true); c.setUint16(14, day, true); c.setUint32(16, crc, true); c.setUint32(20, packed.length, true);
+    c.setUint32(24, data.length, true); c.setUint16(28, name.length, true); c.setUint32(42, offset, true); cd.set(name, 46);
+    local.push(head, packed); central.push(cd); offset += head.length + packed.length;
+  }
+  const cdSize = central.reduce((a, p) => a + p.length, 0), end = new Uint8Array(22), e = new DataView(end.buffer);
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true);
+  e.setUint32(12, cdSize, true); e.setUint32(16, offset, true);
+  return concat([...local, ...central, end]);
+}
+
+// ---------- figures ----------
+const pngBytes = async (c) => new Uint8Array(await (await c.convertToBlob({ type: "image/png" })).arrayBuffer());
+
+// The image with the masks shaded and each specimen numbered by foram_id, under a title (labelled_specimens.png).
+// masks: [{x, y, w, h, data}], colors: [[r, g, b]], points: [[x, y]] inside each mask.
+async function labelledFigure(rgba, width, height, masks, colors, points, title) {
+  const out = new Uint8ClampedArray(rgba);
+  masks.forEach((m, n) => {
+    const [r, g, b] = colors[n];
+    for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) {
+      if (!m.data[y * m.w + x]) continue;
+      const edge = y === 0 || x === 0 || y === m.h - 1 || x === m.w - 1 || !m.data[(y - 1) * m.w + x] || !m.data[(y + 1) * m.w + x] || !m.data[y * m.w + x - 1] || !m.data[y * m.w + x + 1];
+      const p = ((y + m.y) * width + x + m.x) * 4, a = edge ? 0.9 : 0.35;
+      out[p] = out[p] * (1 - a) + r * a; out[p + 1] = out[p + 1] * (1 - a) + g * a; out[p + 2] = out[p + 2] * (1 - a) + b * a;
+    }
+  });
+  const scale = Math.min(1, 2400 / width), W = Math.round(width * scale), H = Math.round(height * scale), top = Math.max(36, Math.round(W / 40));
+  const img = new OffscreenCanvas(width, height); img.getContext("2d").putImageData(new ImageData(out, width, height), 0, 0);
+  const c = new OffscreenCanvas(W, H + top), g = c.getContext("2d");
+  g.fillStyle = "#fff"; g.fillRect(0, 0, W, H + top); g.drawImage(img, 0, top, W, H);
+  g.fillStyle = "#111"; g.font = `${Math.round(top * 0.45)}px system-ui, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(title, W / 2, top / 2);
+  // Numbers about a third of a typical specimen's width, as in the desktop app (6 to 18 pt at 12 inches wide).
+  const sizes = masks.map((m) => Math.sqrt(m.area)).sort((p, q) => p - q), typical = sizes.length ? sizes[(sizes.length - 1) >> 1] : 50;
+  const font = Math.max(W / 864 * 6 * 200 / 72, Math.min(W / 864 * 18 * 200 / 72, typical * scale / 3));
+  g.font = `bold ${Math.round(font)}px system-ui, sans-serif`; g.lineJoin = "round"; g.lineWidth = Math.max(2, font / 5);
+  points.forEach(([x, y], n) => { const X = (x + 0.5) * scale, Y = (y + 0.5) * scale + top; g.strokeStyle = "#000"; g.strokeText(String(n + 1), X, Y); g.fillStyle = "#fff"; g.fillText(String(n + 1), X, Y); });
+  return pngBytes(c);
+}
+
+// numpy.histogram_bin_edges(values, "auto"), with at most 30 bins as in the desktop app.
+function histogramEdges(values) {
+  const v = values.slice().sort((a, b) => a - b), n = v.length, lo = v[0], hi = v[n - 1];
+  const even = (k) => Array.from({ length: k + 1 }, (_, i) => lo + ((hi - lo) * i) / k);
+  if (hi === lo) return [lo - 0.5, lo + 0.5];
+  const sturges = (hi - lo) / (Math.log2(n) + 1), fd = 2 * (quantile(v, 0.75) - quantile(v, 0.25)) * n ** (-1 / 3);
+  const width = fd > 0 ? Math.min(fd, sturges) : sturges, k = Math.max(1, Math.ceil((hi - lo) / width));
+  return even(k + 1 > 31 ? 30 : k);
+}
+
+// The size distribution as in the desktop app: histogram, median (dashed) and 95th percentile (dotted) (size_distribution.png).
+async function sizeHistogram(values, label) {
+  const v = values.filter(Number.isFinite), s = 2, W = 750 * s / 1, H = 510 * s / 1;
+  const c = new OffscreenCanvas(W, H), g = c.getContext("2d"), L = 70 * s, R = 20 * s, T = 34 * s, B = 52 * s;
+  g.fillStyle = "#fff"; g.fillRect(0, 0, W, H);
+  g.fillStyle = "#222"; g.textAlign = "center"; g.font = `${13 * s}px system-ui, sans-serif`;
+  g.fillText(`${v.length} specimens`, (L + W - R) / 2, 20 * s);
+  g.font = `${12 * s}px system-ui, sans-serif`; g.fillText(label, (L + W - R) / 2, H - 12 * s);
+  g.save(); g.translate(18 * s, (T + H - B) / 2); g.rotate(-Math.PI / 2); g.fillText("Number of specimens", 0, 0); g.restore();
+  if (!v.length) return pngBytes(c);
+  const edges = histogramEdges(v), k = edges.length - 1, counts = new Array(k).fill(0), lo = edges[0], hi = edges[k];
+  for (const x of v) { let i = Math.floor(((x - lo) / (hi - lo)) * k); if (i >= k) i = k - 1; while (i > 0 && x < edges[i]) i--; while (i < k - 1 && x >= edges[i + 1]) i++; counts[i]++; }
+  const top = Math.max(...counts), pad = (hi - lo) * 0.05, X = (x) => L + ((x - lo + pad) / (hi - lo + 2 * pad)) * (W - L - R), Y = (n) => H - B - (n / (top * 1.05)) * (H - T - B);
+  g.fillStyle = "#3cb4a0"; g.strokeStyle = "#fff"; g.lineWidth = 1.6;
+  counts.forEach((n, i) => { if (n) { g.fillRect(X(edges[i]), Y(n), X(edges[i + 1]) - X(edges[i]), H - B - Y(n)); g.strokeRect(X(edges[i]), Y(n), X(edges[i + 1]) - X(edges[i]), H - B - Y(n)); } });
+  const sorted = v.slice().sort((a, b) => a - b), median = quantile(sorted, 0.5), p95 = quantile(sorted, 0.95);
+  g.strokeStyle = "#404040"; g.lineWidth = 1.2 * s;
+  for (const [x, dash] of [[median, [6 * s, 4 * s]], [p95, [1.5 * s, 3 * s]]]) { g.setLineDash(dash); g.beginPath(); g.moveTo(X(x), T); g.lineTo(X(x), H - B); g.stroke(); }
+  g.setLineDash([]); g.strokeStyle = "#333"; g.lineWidth = 1 * s; g.beginPath(); g.moveTo(L, T); g.lineTo(L, H - B); g.lineTo(W - R, H - B); g.stroke();
+  g.fillStyle = "#222"; g.font = `${10 * s}px system-ui, sans-serif`; g.textBaseline = "top";
+  const step = niceStep((hi - lo) / 5); for (let t = Math.ceil(lo / step) * step; t <= hi + 1e-9; t += step) { g.fillText(fmtTick(t, step), X(t), H - B + 5 * s); g.beginPath(); g.moveTo(X(t), H - B); g.lineTo(X(t), H - B + 4 * s); g.stroke(); }
+  g.textAlign = "right"; g.textBaseline = "middle"; const ystep = Math.max(1, niceStep(top / 5));
+  for (let n = 0; n <= top; n += ystep) { g.fillText(String(n), L - 7 * s, Y(n)); g.beginPath(); g.moveTo(L - 4 * s, Y(n)); g.lineTo(L, Y(n)); g.stroke(); }
+  g.textAlign = "left"; g.font = `${10 * s}px system-ui, sans-serif`;
+  const key = [[`median ${sig4(median)}`, [6 * s, 4 * s]], [`95th percentile ${sig4(p95)}`, [1.5 * s, 3 * s]]];
+  key.forEach(([text, dash], i) => { const y = T + 10 * s + i * 16 * s, x = W - R - 175 * s; g.setLineDash(dash); g.strokeStyle = "#404040"; g.lineWidth = 1.2 * s; g.beginPath(); g.moveTo(x, y); g.lineTo(x + 26 * s, y); g.stroke(); g.setLineDash([]); g.fillText(text, x + 32 * s, y); });
+  return pngBytes(c);
+}
+const niceStep = (raw) => { const p = 10 ** Math.floor(Math.log10(raw)), f = raw / p; return (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * p; };
+const fmtTick = (t, step) => (step >= 1 ? String(Math.round(t)) : t.toFixed(Math.max(0, -Math.floor(Math.log10(step)))));
+const sig4 = (x) => String(Number(x.toPrecision(4)));
+
+// ---------- specimen crops ----------
+// Crop bounds as the desktop app's export_specimens: the outline's bounds widened by `padding` pixels,
+// with exclusive right and bottom edges, inside the image.
+function cropBounds(m, width, height, padding = 12) {
+  return [Math.max(0, m.x - 1 - padding), Math.max(0, m.y - 1 - padding), Math.min(width, m.x + m.w + padding + 1), Math.min(height, m.y + m.h + padding + 1)];
+}
+
+// The crop of the RGB image and its mask (255 inside) for one specimen.
+function cropPair(rgb, width, m, [x0, y0, x1, y1]) {
+  const w = x1 - x0, h = y1 - y0, crop = new Uint8Array(w * h * 3), mask = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) crop.set(rgb.subarray(((y + y0) * width + x0) * 3, ((y + y0) * width + x1) * 3), y * w * 3);
+  for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) if (m.data[y * m.w + x]) { const X = m.x + x - x0, Y = m.y + y - y0; if (X >= 0 && Y >= 0 && X < w && Y < h) mask[Y * w + X] = 255; }
+  return { w, h, crop, mask };
+}
+
+// The whole-image label mask: pixel value = foram_id, later specimens drawn over earlier ones.
+function labelImage16(masks, width, height) {
+  const out = new Uint16Array(width * height);
+  masks.forEach((m, n) => { for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) if (m.data[y * m.w + x]) out[(y + m.y) * width + x + m.x] = n + 1; });
+  return out;
+}
+
+async function sha256(bytes) {
+  return [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// foram_summary.csv as pandas writes it: counts as integers, names as text, statistics as Python floats.
+function summaryCSV(rows, pyFloat) {
+  const columns = summaryColumns(rows), text = new Set(["class", "image_ids"]);
+  const field = (v) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  const lines = [columns.join(",")];
+  for (const r of rows) lines.push(columns.map((c) => (c === "n_specimens" ? String(r[c]) : text.has(c) ? field(String(r[c] ?? "")) : pyFloat(r[c]))).join(","));
+  return lines.join("\n") + "\n";
+}
+
+// The all-specimens row, then one row per class when any specimen is tagged (as the desktop app does).
+function sampleSummary(rows) {
+  const all = summarize(rows);
+  if (!rows.some((r) => r.class)) return all;
+  return [{ class: "all specimens", ...all[0] }, ...summarize(rows, "class")];
+}
+
 /* ---- app.mjs ---- */
-// SEF in the browser, stage 1: detection, review (zoom, remove, add with a box, undo), scale bar and the
-// measurements CSV. Uses sef_core (detection), sef_measure (outlines, measurements) and sef_scalebar.
+// SEF in the browser, stage 2: detection, review (zoom, remove, add with a box, merge, split, fix with a brush,
+// class tags, undo), scale bar, and the export (measurements CSV, or the desktop app's whole ZIP).
+// Uses sef_core (detection), sef_measure (outlines, measurements), sef_scalebar, sef_edit and sef_export.
 
 const $ = (id) => document.getElementById(id);
 const COLORS = [[74, 222, 167], [255, 172, 80], [115, 173, 255], [234, 151, 226]];
 const SELECTED = [255, 215, 0];
+const DEFAULT_CLASSES = ["planktic", "benthic", "fragment", "other"];
+const CLASS_COLORS = [[0, 190, 170], [240, 130, 40], [90, 140, 255], [220, 90, 200], [150, 200, 60], [230, 70, 70], [150, 110, 230], [170, 120, 70], [60, 200, 230], [240, 200, 60]];
+const UNTAGGED_COLOR = [160, 160, 160], ADD_PAINT = [0, 200, 83], CUT_PAINT = [255, 23, 68];
+const APP_VERSION = "browser test build, stage 2", ORT_VERSION = "1.31.1", LOG_FORMAT = 1;
 const CLICK_TOLERANCE = 0.008, ZOOM_MIN_WINDOW_PX = 80, LARGE_SPECIMEN_RATIO = 10, EDGE_MARGIN_PX = 2;
 const TABLE_COLUMNS = [["area_mm2", "Area", "area"], ["perimeter_mm", "Perimeter", "length"], ["major_diameter_mm", "Major axis", "length"],
   ["minor_diameter_mm", "Minor axis", "length"], ["max_feret_diameter_mm", "Max Feret", "length"], ["min_feret_diameter_mm", "Min Feret", "length"],
@@ -741,8 +1191,9 @@ const TABLE_COLUMNS = [["area_mm2", "Area", "area"], ["perimeter_mm", "Perimeter
   ["roundness", "Roundness", "ratio"]];
 
 const S = { files: {}, sessions: {}, ep: null, image: null, feats: null, specimens: [], history: [], points: [], scaleSource: null,
-  bars: [], selected: null, view: null, busy: false, initialCount: 0, edits: { removed_by_click: 0, removed_by_number: 0, added_with_box: 0 },
-  sizeFilters: [], segmentation: null, base: null, drag: null };
+  bars: [], selected: null, view: null, busy: false, initialCount: 0, initial: new Set(), edits: {},
+  sizeFilters: [], segmentation: null, base: null, drag: null, classes: DEFAULT_CLASSES.slice(), tagClass: DEFAULT_CLASSES[0],
+  mergeFirst: null, fixing: null, imageFile: null, hashes: new Map() };
 
 // ---------- small helpers ----------
 const plural = (n, word, many = word + "s") => `${n} ${n === 1 ? word : many}`;
@@ -793,8 +1244,8 @@ async function readImage(file) {
 async function useImage(file) {
   if (!/\.(png|jpe?g)$/i.test(file.name)) fail("Choose a PNG or JPEG image (browsers cannot open TIFF files).");
   S.image = await readImage(file);
-  S.feats = null; S.specimens = []; S.history = []; S.selected = null; S.initialCount = 0; S.segmentation = null;
-  S.edits = { removed_by_click: 0, removed_by_number: 0, added_with_box: 0 }; S.sizeFilters = [];
+  S.imageFile = file; S.feats = null; S.specimens = []; S.history = []; S.selected = null; S.initialCount = 0; S.initial = new Set(); S.segmentation = null;
+  S.edits = {}; S.sizeFilters = []; S.mergeFirst = null; S.fixing = null; S.classes = DEFAULT_CLASSES.slice(); renderClasses();
   S.view = { x0: 0, y0: 0, x1: S.image.width, y1: S.image.height };
   S.bars = findScaleBars(S.image.rgb, S.image.height, S.image.width);
   S.points = S.bars.length ? S.bars[0].points.map((p) => [...p]) : [];
@@ -831,8 +1282,8 @@ async function detect() {
   const nested = removeNested(sam.specimens);
   S.history = []; S.selected = null;
   S.specimens = nested.kept.map((s) => ({ ...s, ring: traceRing(s.mask) }));
-  S.initialCount = S.specimens.length;
-  S.edits = { removed_by_click: 0, removed_by_number: 0, added_with_box: 0 }; S.sizeFilters = [];
+  S.initialCount = S.specimens.length; S.initial = new Set(S.specimens.map((s) => s.mask));
+  S.edits = {}; S.sizeFilters = []; S.mergeFirst = null; S.fixing = null;
   const seconds = (performance.now() - t1) / 1000, small = nested.removed.length - nested.groups;
   S.segmentation = { source: "U-Net and SAM 2.1 box prompts", masks_from_models: sam.specimens.length, device: S.ep, sam_size: "tiny",
     nested_masks_removed: small, merged_group_masks_removed: nested.groups, oversized_masks_dropped: sam.oversized, seconds: +seconds.toFixed(2),
@@ -858,9 +1309,10 @@ const edgeSpecimens = () => S.specimens.map((s, i) => [touchesEdge(s.ring, S.ima
 
 // ---------- review ----------
 function remember() { S.history.push({ specimens: S.specimens.slice(), points: S.points.map((p) => [...p]), scaleSource: S.scaleSource, edits: { ...S.edits }, sizeFilters: S.sizeFilters.slice() }); if (S.history.length > 50) S.history.shift(); }
+function countEdit(kind, n = 1) { S.edits[kind] = (S.edits[kind] || 0) + n; }
 $("undo").addEventListener("click", () => guard(() => {
   const last = S.history.pop(); if (!last) fail("Nothing to undo.");
-  Object.assign(S, last); S.selected = null; rebuild(); say(`Undid the last edit; ${plural(S.specimens.length, "specimen")} in the current review.`);
+  Object.assign(S, last); S.selected = null; S.mergeFirst = null; if (S.fixing) endFix(); rebuild(); renderTagCounts(); say(`Undid the last edit; ${plural(S.specimens.length, "specimen")} in the current review.`);
 }));
 
 function pointToRing(x, y, ring) {
@@ -906,7 +1358,7 @@ function parseNumbers(text, count) {
 $("remove-numbers").addEventListener("click", () => guard(() => {
   if (!S.specimens.length) fail("Detect specimens first.");
   const numbers = parseNumbers($("numbers").value, S.specimens.length), drop = new Set(numbers.map((k) => k - 1));
-  remember(); S.specimens = S.specimens.filter((_, i) => !drop.has(i)); S.edits.removed_by_number += drop.size; S.selected = null;
+  remember(); S.specimens = S.specimens.filter((_, i) => !drop.has(i)); countEdit("removed_by_number", drop.size); S.selected = null;
   $("numbers").value = ""; rebuild();
   say(`Removed ${plural(drop.size, "specimen")} (${numbersText([...drop])}); ${plural(S.specimens.length, "specimen")} remain. The others are renumbered.`);
 }));
@@ -942,16 +1394,30 @@ function imagePoint(e) {
 }
 const tool = () => document.querySelector("input[name=tool]:checked").value;
 // An arrow, except a cross for the tools that need a precise point.
-for (const r of document.querySelectorAll("input[name=tool]")) r.addEventListener("change", () => canvas.classList.toggle("precise", ["box", "scale"].includes(tool())));
-canvas.addEventListener("mousedown", (e) => { if (S.image && tool() === "box" && !S.busy) { S.drag = { a: imagePoint(e), b: imagePoint(e) }; draw(); } });
-canvas.addEventListener("mousemove", (e) => { if (S.drag) { S.drag.b = imagePoint(e); draw(); } });
+for (const r of document.querySelectorAll("input[name=tool]")) r.addEventListener("change", () => {
+  canvas.classList.toggle("precise", ["box", "scale"].includes(tool()));
+  if (S.mergeFirst !== null) { S.mergeFirst = null; S.selected = null; rebuild(false); }
+  if (S.fixing && tool() !== "fix") endFix();
+  $("tag-panel").classList.toggle("hidden", tool() !== "tag");
+  if (tool() === "tag") renderTagCounts();
+});
+canvas.addEventListener("mousedown", (e) => {
+  if (S.fixing) { S.fixing.painting = true; paintAt(imagePoint(e), null); return; }
+  if (S.image && tool() === "box" && !S.busy) { S.drag = { a: imagePoint(e), b: imagePoint(e) }; draw(); }
+});
+canvas.addEventListener("mousemove", (e) => {
+  if (S.fixing) { const p = imagePoint(e); if (S.fixing.painting) paintAt(p, S.fixing.last); S.fixing.cursor = p; draw(); return; }
+  if (S.drag) { S.drag.b = imagePoint(e); draw(); }
+});
+canvas.addEventListener("mouseleave", () => { if (S.fixing) { S.fixing.cursor = null; draw(); } });
 window.addEventListener("mouseup", (e) => {
+  if (S.fixing) { S.fixing.painting = false; S.fixing.last = null; return; }
   if (!S.drag) return;
   const { a } = S.drag, b = imagePoint(e); S.drag = null;
   guard(() => addWithBox(a, b));
 });
 canvas.addEventListener("click", (e) => {
-  if (!S.image || S.busy || tool() === "box") return;
+  if (!S.image || S.busy || tool() === "box" || S.fixing) return;
   const [x, y] = imagePoint(e);
   if (x < -0.5 || y < -0.5 || x > S.image.width - 0.5 || y > S.image.height - 0.5) return;
   guard(() => onClick(tool(), x, y));
@@ -969,9 +1435,13 @@ function onClick(mode, x, y) {
       : `Specimen ${i + 1}: area ${(row.area_mm2 / 1e6).toFixed(0)} px², max Feret ${(row.max_feret_diameter_mm / 1e3).toFixed(1)} px. Set the scale to see sizes in µm.`);
     return;
   }
+  if (mode === "merge") return mergeClick(i);
+  if (mode === "split") return splitClick(i);
+  if (mode === "fix") return startFix(i);
+  if (mode === "tag") return tagClick(i);
   if (mode === "remove") {
     if (i === null) fail("Click inside the mask you want to remove.");
-    remember(); S.specimens.splice(i, 1); S.edits.removed_by_click++; S.selected = null; rebuild();
+    remember(); S.specimens.splice(i, 1); S.selected = null; rebuild();
     say(`Removed specimen ${i + 1}; ${plural(S.specimens.length, "specimen")} in the current review.`);
   }
 }
@@ -983,10 +1453,144 @@ async function addWithBox(a, b) {
   S.busy = true; refreshButtons(); say("Outlining the specimen in the box…"); await tick();
   const r = await boxMask(ort, S.sessions.dec, S.feats, H, W, box);
   if (!r || r.mask.area < 3) fail("SAM found no specimen in that box. Try a slightly larger box.");
-  remember(); S.specimens.push({ score: r.score, box, mask: r.mask, ring: traceRing(r.mask) }); S.edits.added_with_box++;
+  remember(); S.specimens.push({ score: r.score, box, mask: r.mask, ring: traceRing(r.mask) });
   S.selected = S.specimens.length - 1; rebuild();
   say(`Added specimen ${S.specimens.length}; ${plural(S.specimens.length, "specimen")} in the current review.`);
 }
+
+// ---------- merge, split, fix, tag ----------
+const anyTagged = () => S.specimens.some((s) => s.tag);
+// Masks made from others keep the class of the first tagged one they came from.
+const carryTag = (olds, piece) => { const tag = olds.map((s) => s.tag).find(Boolean); return tag ? { ...piece, tag } : piece; };
+const specimen = (mask) => ({ score: null, box: [mask.x, mask.y, mask.x + mask.w - 1, mask.y + mask.h - 1], mask, ring: traceRing(mask) });
+const listText = (numbers) => (numbers.length === 1 ? numbers[0] : numbers.slice(0, -1).join(", ") + " and " + numbers[numbers.length - 1]);
+
+function mergeClick(i) {
+  if (i === null) fail("Click inside a mask to merge it.");
+  const first = S.mergeFirst;
+  if (first === null || first === i) {
+    if (first === i) { S.mergeFirst = S.selected = null; rebuild(false); say("Merge cancelled."); return; }
+    S.mergeFirst = S.selected = i; rebuild(false); say(`Specimen ${i + 1} selected. Click the mask to merge into it.`); return;
+  }
+  const merged = mergeMasks(S.specimens[first].mask, S.specimens[i].mask);
+  if (!merged) { S.mergeFirst = S.selected = null; rebuild(false); fail("Those masks are too far apart to merge. Use the brush to join them: choose Fix a mask (brush and eraser)."); }
+  remember();
+  const [keep, drop] = [Math.min(first, i), Math.max(first, i)];
+  S.specimens[keep] = carryTag([S.specimens[first], S.specimens[i]], specimen(merged));
+  S.specimens.splice(drop, 1); countEdit("merged");
+  S.mergeFirst = null; S.selected = keep; rebuild();
+  say(`Merged specimens ${first + 1} and ${i + 1} into specimen ${keep + 1}. ${plural(S.specimens.length, "specimen")} in the current review.`);
+}
+
+function splitClick(i) {
+  if (i === null) fail("Click inside the mask you want to split.");
+  const pieces = splitMask(S.specimens[i].mask);
+  if (!pieces.length) fail(`No narrow neck found in specimen ${i + 1}, so it was not split. To cut it by hand, use Fix a mask (brush and eraser) and paint a red line where it should be cut.`);
+  remember();
+  const old = S.specimens[i];
+  S.specimens[i] = carryTag([old], specimen(pieces[0]));
+  for (const p of pieces.slice(1)) S.specimens.push(carryTag([old], specimen(p)));
+  countEdit("split"); countEdit("split_off", pieces.length - 1);
+  S.selected = null; rebuild();
+  const n = S.specimens.length, numbers = pieces.slice(1).map((_, k) => String(n - pieces.length + 2 + k));
+  say(`Split specimen ${i + 1} into ${pieces.length}; the new piece${numbers.length > 1 ? "s are" : " is"} specimen ${listText(numbers)}. ${plural(n, "specimen")} in the current review. If the cut is wrong, click Undo.`);
+}
+
+function startFix(i) {
+  if (i === null) fail("Click inside the mask you want to fix.");
+  const { width: W, height: H } = S.image, m = S.specimens[i].mask;
+  const pad = Math.max(40, 0.4 * Math.max(m.w, m.h)), x0 = Math.max(0, Math.trunc(m.x - 0.5 - pad)), y0 = Math.max(0, Math.trunc(m.y - 0.5 - pad));
+  const x1 = Math.min(W, Math.ceil(m.x + m.w - 0.5 + pad)), y1 = Math.min(H, Math.ceil(m.y + m.h - 0.5 + pad)), w = x1 - x0, h = y1 - y0;
+  S.fixing = { index: i, mask: m, bounds: [x0, y0, x1, y1], add: new Uint8Array(w * h), cut: new Uint8Array(w * h), view: S.view, overlay: new OffscreenCanvas(w, h) };
+  S.view = { x0, y0, x1, y1 }; S.selected = i;
+  $("fix-panel").classList.remove("hidden"); canvas.classList.add("paint"); rebuild(false);
+  say(`Specimen ${i + 1} is open for fixing. Paint green to add to the mask and red to cut it away, then click Apply fix.`);
+}
+function endFix() {
+  if (!S.fixing) return;
+  S.view = S.fixing.view; S.fixing = null;
+  $("fix-panel").classList.add("hidden"); canvas.classList.remove("paint"); draw();
+}
+const brush = () => +$("brush").value;
+$("brush").addEventListener("input", () => { $("brush-px").textContent = brush(); draw(); });
+function paintAt([x, y], last) { // stamp the brush along the stroke from the last point
+  const f = S.fixing, [x0, y0, x1, y1] = f.bounds, w = x1 - x0, h = y1 - y0, r = brush() / 2, add = document.querySelector("input[name=paint]:checked").value === "add";
+  const [on, off] = add ? [f.add, f.cut] : [f.cut, f.add], from = last || [x, y], steps = Math.max(1, Math.ceil(Math.hypot(x - from[0], y - from[1]) / Math.max(0.5, r / 2)));
+  for (let s = 0; s <= steps; s++) {
+    const cx = from[0] + ((x - from[0]) * s) / steps - x0, cy = from[1] + ((y - from[1]) * s) / steps - y0;
+    for (let py = Math.max(0, Math.floor(cy - r)); py <= Math.min(h - 1, Math.ceil(cy + r)); py++)
+      for (let px = Math.max(0, Math.floor(cx - r)); px <= Math.min(w - 1, Math.ceil(cx + r)); px++)
+        if ((px - cx) ** 2 + (py - cy) ** 2 <= Math.max(r * r, 0.25)) { on[py * w + px] = 1; off[py * w + px] = 0; }
+  }
+  f.last = [x, y];
+  const img = new ImageData(w, h), d = img.data;
+  for (let i = 0; i < w * h; i++) { const c = f.add[i] ? ADD_PAINT : f.cut[i] ? CUT_PAINT : null; if (c) { d[4 * i] = c[0]; d[4 * i + 1] = c[1]; d[4 * i + 2] = c[2]; d[4 * i + 3] = 150; } }
+  f.overlay.getContext("2d").putImageData(img, 0, 0); draw();
+}
+$("fix-clear").addEventListener("click", () => { if (S.fixing) { S.fixing.add.fill(0); S.fixing.cut.fill(0); S.fixing.overlay.getContext("2d").clearRect(0, 0, S.fixing.overlay.width, S.fixing.overlay.height); draw(); } });
+$("fix-cancel").addEventListener("click", () => { endFix(); say("Fix cancelled; the mask is unchanged."); });
+$("fix-apply").addEventListener("click", () => guard(applyFix));
+function applyFix() {
+  const f = S.fixing; if (!f) fail("Choose Fix a mask (brush and eraser) and click a mask first.");
+  const i = f.index;
+  if (S.specimens[i]?.mask !== f.mask) { endFix(); fail("The masks changed since this one was opened. Click the mask again."); }
+  if (!f.add.some(Boolean) && !f.cut.some(Boolean)) fail("Paint on the mask first: green adds to it, red cuts it away.");
+  const [x0, y0, x1, y1] = f.bounds, w = x1 - x0, h = y1 - y0;
+  const pieces = applyPaint(f.mask, { x: x0, y: y0, w, h, data: f.add }, { x: x0, y: y0, w, h, data: f.cut });
+  if (!pieces.length) fail("That would remove the whole mask. Use Remove a mask instead.");
+  remember();
+  const old = S.specimens[i];
+  S.specimens[i] = carryTag([old], specimen(pieces[0]));
+  for (const p of pieces.slice(1)) S.specimens.push(carryTag([old], specimen(p)));
+  countEdit("fixed"); if (pieces.length > 1) countEdit("split_off", pieces.length - 1);
+  endFix(); S.selected = i; rebuild();
+  const n = S.specimens.length, numbers = pieces.slice(1).map((_, k) => String(n - pieces.length + 2 + k));
+  let text = `Updated specimen ${i + 1}.`;
+  if (numbers.length === 1) text += ` The cut left 2 pieces, so the other one became specimen ${numbers[0]}.`;
+  else if (numbers.length) text += ` The cut left ${pieces.length} pieces, so the others became specimens ${listText(numbers)}.`;
+  say(`${text} ${plural(n, "specimen")} in the current review.`);
+}
+
+function classColor(name) { const k = S.classes.indexOf(name); return CLASS_COLORS[(k < 0 ? S.classes.length : k) % CLASS_COLORS.length]; }
+function renderClasses() {
+  if (!S.classes.includes(S.tagClass)) S.tagClass = S.classes[0];
+  $("classes").innerHTML = S.classes.map((c) => { const [r, g, b] = classColor(c);
+    return `<label><input type="radio" name="tag-class" value="${c.replace(/"/g, "&quot;")}"${c === S.tagClass ? " checked" : ""}><span class="swatch" style="background:rgb(${r},${g},${b})"></span>${c.replace(/</g, "&lt;")}</label>`; }).join("");
+  for (const r of document.querySelectorAll("input[name=tag-class]")) r.addEventListener("change", () => { S.tagClass = r.value; });
+}
+function tagCountsText() {
+  const tags = S.specimens.map((s) => s.tag || null), parts = S.classes.map((c) => [c, tags.filter((t) => t === c).length]).filter(([, n]) => n).map(([c, n]) => `${c} ${n}`);
+  return `Tagged so far: ${parts.length ? parts.join(", ") : "none"}; ${tags.filter((t) => !t).length} untagged.`;
+}
+function renderTagCounts() { $("tag-counts").textContent = S.specimens.length ? tagCountsText() : ""; }
+$("add-class").addEventListener("click", () => guard(() => {
+  const name = $("new-class").value.trim(); if (!name) fail("Type a class name first.");
+  const existing = S.classes.find((c) => c.toLowerCase() === name.toLowerCase());
+  if (existing) { S.tagClass = existing; renderClasses(); say(`"${existing}" is already a class.`); return; }
+  S.classes.push(name); S.tagClass = name; $("new-class").value = ""; renderClasses();
+  say(`Added the class "${name}". Click masks to tag them.`);
+}));
+function tagClick(i) {
+  const name = S.tagClass; if (!name) fail("Choose a class to tag with.");
+  if (i === null) fail("Click inside a mask to tag it.");
+  remember();
+  const s = S.specimens[i];
+  // A new object, so Undo brings the old tag back.
+  if (s.tag === name) { const { tag, ...rest } = s; void tag; S.specimens[i] = rest; } else S.specimens[i] = { ...s, tag: name };
+  S.selected = null; rebuild(); renderTagCounts();
+  say(`Specimen ${i + 1} ${s.tag === name ? `is no longer tagged ${name}` : `tagged ${name}`}. ${tagCountsText()}`);
+}
+
+$("remove-small").addEventListener("click", () => guard(() => {
+  if (!S.specimens.length) fail("Detect specimens first.");
+  const min = num("min-size"); if (!(min > 0)) fail("Enter a minimum size above 0 µm.");
+  const ppm = calibration(); if (!ppm) fail("Set the scale first: mark the scale bar and enter its length, or enter a known calibration.");
+  const small = new Set(rows().map((r, i) => [r.equivalent_diameter_mm * 1000, i]).filter(([d]) => d < min).map(([, i]) => i));
+  if (!small.size) { say(`No specimens are smaller than ${min} µm (equivalent diameter).`); return; }
+  remember(); S.specimens = S.specimens.filter((_, i) => !small.has(i)); S.selected = null;
+  S.sizeFilters.push({ min_equivalent_diameter_um: min, removed: small.size }); rebuild();
+  say(`Removed ${plural(small.size, "specimen")} smaller than ${min} µm (equivalent diameter); ${S.specimens.length} remain. Undo brings them back.`);
+}));
 
 // ---------- scale ----------
 function markScale(x, y) {
@@ -1015,37 +1619,106 @@ function checkScaleLength() {
 for (const id of ["scale-um", "known"]) $(id).addEventListener("input", () => { checkScaleLength(); renderTable(); renderScale(); });
 
 // ---------- measurements ----------
-function rows() {
-  const ppm = calibration() || 1, meta = { image_id: "", sample_id: "", species: "", depth_ccsf: null, Age_Ma: null };
-  return foramRows(S.specimens.map((s) => s.ring), ppm, meta, S.image.width, S.image.height);
+function rows(ppm = calibration() || 1, meta = { image_id: "", sample_id: "", species: "", depth_ccsf: null, Age_Ma: null }) {
+  const out = foramRows(S.specimens.map((s) => s.ring), ppm, meta, S.image.width, S.image.height);
+  if (anyTagged()) out.forEach((r, i) => { r.class = S.specimens[i].tag || ""; });
+  return out;
 }
+// The CSV's columns: a class column after foram_id once any specimen is tagged, as in the desktop app.
+const csvColumns = () => (anyTagged() ? [...COLUMNS.slice(0, COLUMNS.indexOf("foram_id") + 1), "class", ...COLUMNS.slice(COLUMNS.indexOf("foram_id") + 1)] : COLUMNS);
 function renderTable() {
   const table = $("table");
   if (!S.image || !S.specimens.length) { table.innerHTML = ""; $("table-note").textContent = ""; return; }
   const ppm = calibration(), data = rows(), edge = new Set(edgeSpecimens());
   const unit = { area: ppm ? " (mm²)" : " (px²)", length: ppm ? " (mm)" : " (px)", ratio: "" };
-  const head = ["#", ...(edge.size ? ["Edge"] : []), ...TABLE_COLUMNS.map(([, n, k]) => n + unit[k])];
+  const tagged = anyTagged(), head = ["#", ...(tagged ? ["Class"] : []), ...(edge.size ? ["Edge"] : []), ...TABLE_COLUMNS.map(([, n, k]) => n + unit[k])];
   const fmt = (v, k) => (k === "ratio" ? v.toFixed(3) : ppm ? v.toFixed(k === "area" ? 5 : 4) : (k === "area" ? v / 1e6 : v / 1e3).toFixed(k === "area" ? 0 : 1));
   table.innerHTML = `<thead><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>` +
-    data.map((r, i) => `<tr data-i="${i}"${i === S.selected ? ' class="sel"' : ""}><td>${i + 1}</td>${edge.size ? `<td>${edge.has(i) ? "yes" : ""}</td>` : ""}${TABLE_COLUMNS.map(([c, , k]) => `<td>${fmt(r[c], k)}</td>`).join("")}</tr>`).join("") + "</tbody>";
+    data.map((r, i) => `<tr data-i="${i}"${i === S.selected ? ' class="sel"' : ""}><td>${i + 1}</td>${tagged ? `<td style="text-align:left">${(r.class || "").replace(/</g, "&lt;")}</td>` : ""}${edge.size ? `<td>${edge.has(i) ? "yes" : ""}</td>` : ""}${TABLE_COLUMNS.map(([c, , k]) => `<td>${fmt(r[c], k)}</td>`).join("")}</tr>`).join("") + "</tbody>";
   $("table-note").textContent = ppm ? "" : "Sizes are in pixels until the scale is set.";
 }
 $("table").addEventListener("click", (e) => { const tr = e.target.closest("tr[data-i]"); if (tr) { S.selected = +tr.dataset.i; rebuild(false); } });
 
-function exportCSV() {
+function exportSetup() { // calibration, metadata, file-safe sample name and the measurement rows
   if (!S.specimens.length) fail("Detect specimens and keep at least one before exporting.");
   const ppm = calibration();
   if (!ppm) fail(S.points.length === 2 ? "Enter the scale bar's printed length in µm (or a known calibration) before exporting." : "Mark both scale-bar endpoints or enter a known calibration before exporting.");
   const imageId = S.image.name.replace(/\.[^.]+$/, ""), sample = $("sample").value.trim() || imageId;
   const value = (id) => { const v = $(id).value.trim(); if (v === "") return null; const x = Number(v); return Number.isFinite(x) ? x : v; };
   const meta = { image_id: imageId, sample_id: sample, species: $("species").value.trim(), depth_ccsf: value("depth"), Age_Ma: value("age") };
-  const csv = toCSV(foramRows(S.specimens.map((s) => s.ring), ppm, meta, S.image.width, S.image.height));
   const safe = sample.replace(/[^\w.-]+/g, "_").replace(/^[._]+|[._]+$/g, "") || "sample";
-  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = `SEF_${safe}_foram_data.csv`; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  return { ppm, meta, safe, data: rows(ppm, meta) };
+}
+function download(bytes, name, type) {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([bytes], { type })); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+function exportCSV() {
+  const { ppm, safe, data } = exportSetup(), csv = toCSV(data, csvColumns());
+  download(csv, `SEF_${safe}_foram_data.csv`, "text/csv");
   say(`Saved SEF_${safe}_foram_data.csv: ${plural(S.specimens.length, "specimen")}, ${(ppm * 1e-6).toFixed(4)} px per µm.`);
   return csv;
 }
+
+async function fileHash(file) {
+  if (!S.hashes.has(file)) S.hashes.set(file, await sha256(new Uint8Array(await file.arrayBuffer())));
+  return S.hashes.get(file);
+}
+function reviewCounts() { // as the desktop app's review_counts: masks are compared by identity
+  const kept = S.specimens.filter((s) => S.initial.has(s.mask)).length;
+  return { masks_after_segmentation: S.initial.size, kept_from_segmentation: kept, added_by_hand: S.specimens.length - kept, removed: S.initial.size - kept, exported: S.specimens.length };
+}
+async function processingLog(ppm, meta, n) {
+  const review = { ...reviewCounts(), size_filters: S.sizeFilters, mask_edits: { ...S.edits } };
+  if (anyTagged()) {
+    const tags = S.specimens.map((s) => s.tag || null), counts = {};
+    for (const c of S.classes) { const k = tags.filter((t) => t === c).length; if (k) counts[c] = k; }
+    review.classes = { defined: S.classes.slice(), counts, untagged: tags.filter((t) => !t).length };
+  }
+  const known = num("known");
+  const calibrationLog = known && known > 0 ? { method: "known calibration" } : { method: "scale bar", scale_bar_endpoints_px: S.points.map((p) => [...p]),
+    scale_bar_length_px: +barPx().toFixed(2), scale_bar_length_um: num("scale-um"), scale_bar_marked: S.scaleSource || "clicked" };
+  Object.assign(calibrationLog, { pixels_per_meter: ppm, pixels_per_um: ppm * 1e-6 });
+  const models = {};
+  for (const [role, key] of [["unet", "unet"], ["sam_encoder", "enc"], ["sam_decoder", "dec"]])
+    if (S.files[key]) models[role] = { file: S.files[key].name, bytes: S.files[key].size, sha256: await fileHash(S.files[key]) };
+  if (Object.keys(models).length) models.device = S.ep;
+  const log = { log_format: LOG_FORMAT, created: new Date().toISOString().replace(/\.\d+Z$/, "+00:00"),
+    software: { segmenteveryforam: APP_VERSION, onnxruntime_web: ORT_VERSION, browser: navigator.userAgent }, interface: "browser",
+    image: { file: S.image.name, width: S.image.width, height: S.image.height, sha256: S.imageFile ? await fileHash(S.imageFile) : null },
+    models: Object.keys(models).length ? models : null, segmentation: S.segmentation, review, calibration: calibrationLog,
+    sample: meta, export: { crops_and_masks: true, specimens: n } };
+  for (const k of Object.keys(log)) if (log[k] === null) delete log[k];
+  return JSON.stringify(log, null, 2) + "\n";
+}
+const stamp = (d) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "");
+
+// The desktop app's ZIP: measurements, summary, figures, label mask, crops and masks with a manifest, processing log.
+async function exportZip() {
+  const { ppm, meta, safe, data } = exportSetup(), { rgb, rgba, width: W, height: H, name } = S.image, n = data.length;
+  S.busy = true; refreshButtons(); say("Preparing the ZIP…"); await tick();
+  const files = [{ name: "foram_data.csv", data: toCSV(data, csvColumns()) }, { name: "foram_summary.csv", data: summaryCSV(sampleSummary(data), pyFloat) }];
+  files.push({ name: "size_distribution.png", data: await sizeHistogram(data.map((r) => r.max_feret_diameter_mm * 1000), "Max Feret diameter (µm)") });
+  const masks = S.specimens.map((s) => s.mask), colors = S.specimens.map((s, i) => specimenColor(s, i));
+  files.push({ name: "labelled_specimens.png", data: await labelledFigure(rgba, W, H, masks, colors, masks.map(labelPoint), `${meta.sample_id}: ${n} specimens, numbered by foram_id`) });
+  files.push({ name: `${meta.image_id}_labels.png`, data: await encodePNG(labelImage16(masks, W, H), W, H, 1, 16) });
+  const now = new Date(), folder = `specimens/${name.replace(/\.[^.]+$/, "")}_${stamp(now)}_${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
+  const field = (v) => { const t = v === null || v === undefined ? "" : String(v); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const manifest = ["foram_id,sample_id,image_id,source_image,morphometrics_csv,crop_file,mask_file,x_min,y_min,x_max_exclusive,y_max_exclusive"];
+  for (let i = 0; i < n; i++) {
+    if (i % 10 === 0) { say(`Preparing the ZIP: specimen ${i + 1} of ${n}…`); await tick(); }
+    const id = String(i + 1).padStart(4, "0"), b = cropBounds(masks[i], W, H), p = cropPair(rgb, W, masks[i], b);
+    files.push({ name: `${folder}/foram_${id}.png`, data: await encodePNG(p.crop, p.w, p.h, 3) }, { name: `${folder}/foram_${id}_mask.png`, data: await encodePNG(p.mask, p.w, p.h, 1) });
+    manifest.push([i + 1, meta.sample_id, meta.image_id, name, "foram_data.csv", `foram_${id}.png`, `foram_${id}_mask.png`, ...b].map(field).join(","));
+  }
+  files.push({ name: `${folder}/manifest.csv`, data: manifest.join("\n") + "\n" });
+  files.push({ name: "processing_log.json", data: await processingLog(ppm, meta, n) });
+  const zip = await makeZip(files, now);
+  download(zip, `SEF_${safe}.zip`, "application/zip");
+  say(`Saved SEF_${safe}.zip: measurements, summary statistics, crops, masks, figures and the processing log for ${plural(n, "specimen")}. Calibration: ${(ppm * 1e-6).toFixed(4)} px per µm.`);
+  return { files, zip };
+}
+$("export-zip").addEventListener("click", () => guard(exportZip));
 $("export").addEventListener("click", () => guard(exportCSV));
 
 // ---------- drawing ----------
@@ -1054,12 +1727,12 @@ function rebuild(full = true) { // redraw the masks onto the full-size picture, 
   const { width: W, height: H, rgba } = S.image;
   if (!S.base || S.base.width !== W || S.base.height !== H) S.base = new OffscreenCanvas(W, H);
   const out = new ImageData(new Uint8ClampedArray(rgba), W, H), d = out.data;
-  S.specimens.forEach(({ mask: m }, n) => {
-    const [r, g, b] = n === S.selected ? SELECTED : COLORS[n % COLORS.length];
+  S.specimens.forEach((s, n) => {
+    const m = s.mask, [r, g, b] = n === S.selected ? SELECTED : specimenColor(s, n);
     for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) {
       if (!m.data[y * m.w + x]) continue;
       const edge = y === 0 || x === 0 || y === m.h - 1 || x === m.w - 1 || !m.data[(y - 1) * m.w + x] || !m.data[(y + 1) * m.w + x] || !m.data[y * m.w + x - 1] || !m.data[y * m.w + x + 1];
-      const p = ((y + m.y) * W + x + m.x) * 4, a = edge ? 1 : n === S.selected ? 0.45 : 0.28;
+      const p = ((y + m.y) * W + x + m.x) * 4, a = edge ? 1 : n === S.selected ? (S.fixing ? 0.12 : 0.45) : 0.28; // see-through while painting
       d[p] = d[p] * (1 - a) + r * a; d[p + 1] = d[p + 1] * (1 - a) + g * a; d[p + 2] = d[p + 2] * (1 - a) + b * a;
     }
   });
@@ -1069,6 +1742,8 @@ function rebuild(full = true) { // redraw the masks onto the full-size picture, 
   $("count").textContent = S.specimens.length ? `${plural(S.specimens.length, "specimen")}` : "";
   void full;
 }
+// Review colours, or class colours once any specimen is tagged (untagged ones grey), as in the desktop app.
+function specimenColor(s, n) { return anyTagged() ? (s.tag ? classColor(s.tag) : UNTAGGED_COLOR) : COLORS[n % COLORS.length]; }
 function draw() {
   if (!S.image || !S.base) return;
   // Fit the view in the column and in about 80 % of the window's height, so the whole picture is on screen.
@@ -1087,6 +1762,11 @@ function draw() {
     if (pts.length === 2) { g.beginPath(); g.moveTo(...pts[0]); g.lineTo(...pts[1]); g.stroke(); }
     for (const [x, y] of pts) { g.beginPath(); g.arc(x, y, 4 * dpr, 0, 2 * Math.PI); g.fill(); }
   }
+  if (S.fixing) {
+    const f = S.fixing, [x0, y0, x1, y1] = f.bounds, [ox, oy] = P(x0 - 0.5, y0 - 0.5);
+    g.imageSmoothingEnabled = false; g.drawImage(f.overlay, ox, oy, (x1 - x0) * k, (y1 - y0) * k);
+    if (f.cursor) { const [cx, cy] = P(...f.cursor); g.strokeStyle = "#fff"; g.lineWidth = 1.5 * dpr; g.beginPath(); g.arc(cx, cy, Math.max(2, (brush() / 2) * k), 0, 2 * Math.PI); g.stroke(); }
+  }
   if (S.drag) {
     const [ax, ay] = P(...S.drag.a), [bx, by] = P(...S.drag.b);
     g.strokeStyle = "#ffd400"; g.lineWidth = 2 * dpr; g.setLineDash([6 * dpr, 4 * dpr]); g.strokeRect(ax, ay, bx - ax, by - ay); g.setLineDash([]);
@@ -1102,6 +1782,7 @@ function refreshButtons() {
   const models = ["unet", "enc", "dec"].every((r) => S.files[r]);
   $("detect").disabled = S.busy || !models || !S.image;
   $("export").disabled = S.busy || !S.specimens.length;
+  $("export-zip").disabled = S.busy || !S.specimens.length;
 }
 async function guard(fn) {
   try { await fn(); } catch (e) { if (!e.shown) { console.error(e); say("Something went wrong: " + (e && e.message ? e.message : e), "error"); } }
@@ -1109,7 +1790,7 @@ async function guard(fn) {
 }
 
 // Hooks for automated tests: load outlines from a label image instead of detecting.
-window.SEF = { state: S, rebuild, exportCSV, onClick, parseNumbers, maskAt,
+window.SEF = { state: S, rebuild, exportCSV, exportZip, onClick, parseNumbers, maskAt, startFix, paintAt, applyFix, endFix,
   loadLabels(labels) { // labels: Uint16Array H*W, 0 = background
     const { width: W, height: H } = S.image, out = [];
     let n = 0; for (let i = 0; i < labels.length; i++) if (labels[i] > n) n = labels[i];
@@ -1122,7 +1803,7 @@ window.SEF = { state: S, rebuild, exportCSV, onClick, parseNumbers, maskAt,
       const mask = largestComponent({ x: x0, y: y0, w, h, data, area });
       out.push({ score: 1, box: [x0, y0, x1, y1], mask, ring: traceRing(mask) });
     }
-    S.specimens = out; S.initialCount = out.length; rebuild();
+    S.specimens = out; S.initialCount = out.length; S.initial = new Set(out.map((s) => s.mask)); rebuild();
   } };
 
 </script>

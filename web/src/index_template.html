@@ -36,13 +36,18 @@
   th, td { text-align:right; padding:4px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
   th { color:var(--muted); font-weight:600; position:sticky; top:0; background:var(--panel); }
   tr.sel td { background:#3a3320; } tbody tr { cursor:pointer; }
+  .sub { border-top:1px solid var(--line); margin-top:10px; padding-top:8px; }
+  .classes label { display:inline-flex; align-items:center; gap:6px; margin:3px 12px 3px 0; }
+  .swatch { display:inline-block; width:11px; height:11px; border-radius:3px; margin-right:4px; vertical-align:-1px; }
+  input#new-class { background:#0c0e12; color:var(--text); border:1px solid var(--line); border-radius:7px; padding:6px 8px; font:inherit; }
+  #view.paint { cursor:none; }
   .hidden { display:none; } #count { color:var(--muted); font-weight:600; }
 </style>
 </head>
 <body>
 <main>
   <h1>SegmentEveryForam in the browser</h1>
-  <p class="lead">Finds and measures every foraminifer in a microscope image, on this computer. Nothing is uploaded. Test build (stage 1).</p>
+  <p class="lead">Finds and measures every foraminifer in a microscope image, on this computer. Nothing is uploaded. Test build (stage 2).</p>
 
   <div class="setup">
     <div class="card">
@@ -69,10 +74,28 @@
         <label><input type="radio" name="tool" value="zoom"> Zoom in where you click</label>
         <label><input type="radio" name="tool" value="remove"> Remove a mask</label>
         <label><input type="radio" name="tool" value="box"> Add a specimen with a box</label>
+        <label><input type="radio" name="tool" value="merge"> Merge two masks</label>
+        <label><input type="radio" name="tool" value="split"> Split touching specimens</label>
+        <label><input type="radio" name="tool" value="fix"> Fix a mask (brush and eraser)</label>
+        <label><input type="radio" name="tool" value="tag"> Tag specimens with a class</label>
         <label><input type="radio" name="tool" value="scale"> Mark scale-bar endpoints</label>
+        <div id="fix-panel" class="sub hidden">
+          <div class="note">Paint on the zoomed mask: green adds to it, red cuts it away. Pieces left by a cut become specimens of their own.</div>
+          <div class="row" style="margin-top:6px"><label><input type="radio" name="paint" value="add" checked> <span class="swatch" style="background:#00c853"></span>Add</label><label><input type="radio" name="paint" value="cut"> <span class="swatch" style="background:#ff1744"></span>Cut</label>
+            <label>Brush <input type="range" id="brush" min="1" max="40" value="6" style="width:90px; vertical-align:middle"> <span id="brush-px">6</span> px</label></div>
+          <div class="row"><button id="fix-apply">Apply fix</button><button class="secondary" id="fix-clear">Clear strokes</button><button class="secondary" id="fix-cancel">Cancel</button></div>
+        </div>
+        <div id="tag-panel" class="sub hidden">
+          <div class="note">Click masks to tag them with the class chosen here. Click a tagged mask again with the same class to untag it.</div>
+          <div id="classes" class="classes"></div>
+          <div class="row" style="margin-top:4px"><input id="new-class" placeholder="New class, e.g. Globigerinoides ruber" style="flex:1; min-width:0"><button class="secondary" id="add-class">Add class</button></div>
+          <div class="note" id="tag-counts"></div>
+        </div>
         <div class="row"><button class="secondary" id="zoom-out">Zoom out</button><button class="secondary" id="whole">Whole image</button><button class="secondary" id="undo">Undo</button></div>
         <label class="field"><span>Remove by number (for example 3, 5-7)</span><input id="numbers"></label>
         <div class="row" style="margin-top:0"><button class="secondary" id="remove-numbers">Remove these</button><button class="secondary" id="remove-edge">Remove edge specimens</button></div>
+        <label class="field"><span>Minimum size (µm, equivalent diameter)</span><input id="min-size" inputmode="decimal"></label>
+        <div class="row" style="margin-top:0"><button class="secondary" id="remove-small">Remove smaller specimens</button></div>
       </div>
       <div class="card">
         <h2>Scale</h2>
@@ -87,7 +110,8 @@
         <label class="field"><span>Species</span><input id="species"></label>
         <label class="field"><span>Depth (CCSF)</span><input id="depth" inputmode="decimal"></label>
         <label class="field"><span>Age (Ma)</span><input id="age" inputmode="decimal"></label>
-        <div class="row"><button id="export" disabled>Download measurements (CSV)</button></div>
+        <div class="row"><button id="export-zip" disabled>Download everything (ZIP)</button><button class="secondary" id="export" disabled>Measurements only (CSV)</button></div>
+        <div class="note">The ZIP holds foram_data.csv, foram_summary.csv, a 16-bit label mask, specimen crops and masks with a manifest, two figures and processing_log.json.</div>
       </div>
     </div>
     <div>
