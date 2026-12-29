@@ -170,6 +170,45 @@ const niceStep = (raw) => { const p = 10 ** Math.floor(Math.log10(raw)), f = raw
 const fmtTick = (t, step) => (step >= 1 ? String(Math.round(t)) : t.toFixed(Math.max(0, -Math.floor(Math.log10(step)))));
 const sig4 = (x) => String(Number(x.toPrecision(4)));
 
+// The three automatic steps side by side, as the desktop app's plot_segmentation_steps (segmentation_steps.png):
+// A. U-Net interior and boundary probabilities, B. the box prompts, C. the masks SAM returned (after the nested rule).
+const TAB20 = [[31,119,180],[174,199,232],[255,127,14],[255,187,120],[44,160,44],[152,223,138],[214,39,40],[255,152,150],[148,103,189],[197,176,213],
+  [140,86,75],[196,156,148],[227,119,194],[247,182,210],[127,127,127],[199,199,199],[188,189,34],[219,219,141],[23,190,207],[158,218,229]];
+export async function segmentationSteps(rgba, width, height, interior, boundary, boxes, masks, dropped) {
+  const panelW = 1000, scale = panelW / width, panelH = Math.round(height * scale), gap = 20, top = 46, bottom = 46;
+  const c = new OffscreenCanvas(3 * panelW + 2 * gap, panelH + top + bottom), g = c.getContext("2d");
+  g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+  const panel = (k, pixels, title) => {
+    const img = new OffscreenCanvas(width, height); img.getContext("2d").putImageData(new ImageData(pixels, width, height), 0, 0);
+    const x = k * (panelW + gap); g.imageSmoothingEnabled = true; g.drawImage(img, x, top, panelW, panelH);
+    g.fillStyle = "#111"; g.font = "26px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(title, x + panelW / 2, top / 2);
+    return x;
+  };
+  const blend = (out, p, [r, gg, b], a) => { out[p] = out[p] * (1 - a) + r * a; out[p + 1] = out[p + 1] * (1 - a) + gg * a; out[p + 2] = out[p + 2] * (1 - a) + b * a; };
+  // A
+  const A = new Uint8ClampedArray(rgba);
+  for (let i = 0; i < width * height; i++) {
+    const pi = interior[i], pb = boundary[i];
+    if (pb >= pi) blend(A, 4 * i, [255, 217, 0], 0.8 * pb); else blend(A, 4 * i, [0, 191, 166], 0.55 * pi);
+  }
+  panel(0, A, "A. U-Net prediction");
+  g.font = "22px system-ui, sans-serif"; g.textBaseline = "middle"; g.textAlign = "left";
+  [[[0, 191, 166], "Interior"], [[255, 217, 0], "Boundary"]].forEach(([[r, gg, b], name], i) => {
+    const x = panelW / 2 - 130 + i * 150, y = top + panelH + bottom / 2;
+    g.fillStyle = `rgb(${r},${gg},${b})`; g.fillRect(x, y - 9, 30, 18); g.fillStyle = "#222"; g.fillText(name, x + 40, y);
+  });
+  // B
+  const xB = panel(1, new Uint8ClampedArray(rgba), `B. ${boxes.length} box prompts for SAM`);
+  g.strokeStyle = "cyan"; g.lineWidth = 1.5;
+  for (const [x0, y0, x1, y1] of boxes) g.strokeRect(xB + (x0 + 0.5) * scale, top + (y0 + 0.5) * scale, (x1 - x0) * scale, (y1 - y0) * scale);
+  // C
+  const C = new Uint8ClampedArray(rgba);
+  masks.forEach((m, n) => { const col = TAB20[n % 20];
+    for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) if (m.data[y * m.w + x]) blend(C, ((y + m.y) * width + x + m.x) * 4, col, 0.45); });
+  panel(2, C, `C. ${masks.length} SAM masks${dropped ? ` (${dropped} nested mask${dropped !== 1 ? "s" : ""} dropped)` : ""}`);
+  return pngBytes(c);
+}
+
 // ---------- specimen crops ----------
 // Crop bounds as the desktop app's export_specimens: the outline's bounds widened by `padding` pixels,
 // with exclusive right and bottom edges, inside the image.

@@ -47,6 +47,7 @@
   label.pick { color:var(--muted); font-size:13px; }
   select { background:#0c0e12; color:var(--text); border:1px solid var(--line); border-radius:7px; padding:5px 8px; font:inherit; margin-left:6px; }
   #summary td:first-child, #summary th:first-child { text-align:left; }
+  details summary { cursor:pointer; color:var(--text); font-weight:600; font-size:14px; }
   .hidden { display:none; } #count { color:var(--muted); font-weight:600; }
 </style>
 </head>
@@ -79,6 +80,7 @@
         <label><input type="radio" name="tool" value="inspect" checked> Inspect a specimen</label>
         <label><input type="radio" name="tool" value="zoom"> Zoom in where you click</label>
         <label><input type="radio" name="tool" value="remove"> Remove a mask</label>
+        <label><input type="radio" name="tool" value="add"> Add a missed specimen (click it)</label>
         <label><input type="radio" name="tool" value="box"> Add a specimen with a box</label>
         <label><input type="radio" name="tool" value="merge"> Merge two masks</label>
         <label><input type="radio" name="tool" value="split"> Split touching specimens</label>
@@ -102,6 +104,16 @@
         <div class="row" style="margin-top:0"><button class="secondary" id="remove-numbers">Remove these</button><button class="secondary" id="remove-edge">Remove edge specimens</button></div>
         <label class="field"><span>Minimum size (µm, equivalent diameter)</span><input id="min-size" inputmode="decimal"></label>
         <div class="row" style="margin-top:0"><button class="secondary" id="remove-small">Remove smaller specimens</button></div>
+        <details class="sub"><summary>Filter by measurement</summary>
+          <div class="note">Specimens outside the range are outlined in red before removal.</div>
+          <label class="field"><span>Measurement</span><select id="filter-choice" style="width:100%; margin:0"><option value="">Choose…</option>
+            <option value="area_mm2">Area</option><option value="perimeter_mm">Perimeter</option><option value="major_diameter_mm">Major axis</option>
+            <option value="minor_diameter_mm">Minor axis</option><option value="max_feret_diameter_mm">Max Feret</option><option value="min_feret_diameter_mm">Min Feret</option>
+            <option value="equivalent_diameter_mm">Eq. diameter</option><option value="aspect_ratio">Aspect ratio</option><option value="circularity">Circularity</option>
+            <option value="roundness">Roundness</option></select></label>
+          <div class="row" style="margin:0"><label class="field" style="flex:1; margin:0"><span>From</span><input id="filter-low" inputmode="decimal"></label><label class="field" style="flex:1; margin:0"><span>To</span><input id="filter-high" inputmode="decimal"></label></div>
+          <div class="row"><button class="secondary" id="filter-apply">Remove specimens outside the range</button></div>
+        </details>
       </div>
       <div class="card">
         <h2>Scale</h2>
@@ -117,7 +129,7 @@
         <label class="field"><span>Depth (CCSF)</span><input id="depth" inputmode="decimal"></label>
         <label class="field"><span>Age (Ma)</span><input id="age" inputmode="decimal"></label>
         <div class="row"><button id="export-zip" disabled>Download everything (ZIP)</button><button class="secondary" id="export" disabled>Measurements only (CSV)</button></div>
-        <div class="note">The ZIP holds foram_data.csv, foram_summary.csv, a 16-bit label mask, specimen crops and masks with a manifest, two figures and processing_log.json.</div>
+        <div class="note">The ZIP holds foram_data.csv, foram_summary.csv, a 16-bit label mask, specimen crops and masks with a manifest, three figures and processing_log.json.</div>
       </div>
     </div>
     <div>

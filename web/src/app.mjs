@@ -18,7 +18,7 @@ const TABLE_COLUMNS = [["area_mm2", "Area", "area"], ["perimeter_mm", "Perimeter
 const S = { files: {}, sessions: {}, ep: null, image: null, feats: null, specimens: [], history: [], points: [], scaleSource: null,
   bars: [], selected: null, view: null, busy: false, initialCount: 0, initial: new Set(), edits: {},
   sizeFilters: [], segmentation: null, base: null, drag: null, classes: DEFAULT_CLASSES.slice(), tagClass: DEFAULT_CLASSES[0],
-  mergeFirst: null, fixing: null, imageFile: null, hashes: new Map() };
+  mergeFirst: null, fixing: null, imageFile: null, hashes: new Map(), detection: null, marked: new Set() };
 
 // ---------- small helpers ----------
 const plural = (n, word, many = word + "s") => `${n} ${n === 1 ? word : many}`;
@@ -70,7 +70,7 @@ async function useImage(file) {
   if (!/\.(png|jpe?g)$/i.test(file.name)) fail("Choose a PNG or JPEG image (browsers cannot open TIFF files).");
   S.image = await readImage(file);
   S.imageFile = file; S.feats = null; S.specimens = []; S.history = []; S.selected = null; S.initialCount = 0; S.initial = new Set(); S.segmentation = null;
-  S.edits = {}; S.sizeFilters = []; S.mergeFirst = null; S.fixing = null; S.classes = DEFAULT_CLASSES.slice(); renderClasses();
+  S.edits = {}; S.sizeFilters = []; S.mergeFirst = null; S.fixing = null; S.detection = null; S.marked = new Set(); S.classes = DEFAULT_CLASSES.slice(); renderClasses();
   S.view = { x0: 0, y0: 0, x1: S.image.width, y1: S.image.height };
   S.bars = findScaleBars(S.image.rgb, S.image.height, S.image.width);
   S.points = S.bars.length ? S.bars[0].points.map((p) => [...p]) : [];
@@ -99,7 +99,7 @@ async function detect() {
   say("Loading the models…"); await tick();
   const { unet, enc, dec } = await sessions();
   const { rgb, width: W, height: H } = S.image, t1 = performance.now();
-  const { prob, tiles } = await unetInterior(ort, unet, rgb, H, W, { batch: 8, progress: async (a, b) => { say(`Finding specimens (U-Net): tile ${a} of ${b}`); await tick(); } });
+  const { prob, edge, tiles } = await unetInterior(ort, unet, rgb, H, W, { batch: 8, progress: async (a, b) => { say(`Finding specimens (U-Net): tile ${a} of ${b}`); await tick(); } });
   const boxes = promptBoxes(prob, H, W);
   say(`Outlining ${plural(boxes.length, "candidate")} (SAM): encoding the image…`); await tick();
   const sam = await samMasks(ort, enc, dec, rgb, H, W, boxes, { progress: async (a, b) => { if (a % 3 === 0 || a === b) { say(`Outlining specimens (SAM): ${a} of ${b}`); await tick(); } } });
@@ -108,6 +108,8 @@ async function detect() {
   S.history = []; S.selected = null;
   S.specimens = nested.kept.map((s) => ({ ...s, ring: traceRing(s.mask) }));
   S.initialCount = S.specimens.length; S.initial = new Set(S.specimens.map((s) => s.mask));
+  // Kept for the segmentation-steps figure in the export.
+  S.detection = { prob, edge, boxes, masks: S.specimens.map((s) => s.mask), dropped: nested.removed.length }; S.marked = new Set();
   S.edits = {}; S.sizeFilters = []; S.mergeFirst = null; S.fixing = null;
   const seconds = (performance.now() - t1) / 1000, small = nested.removed.length - nested.groups;
   S.segmentation = { source: "U-Net and SAM 2.1 box prompts", masks_from_models: sam.specimens.length, device: S.ep, sam_size: "tiny",
@@ -121,8 +123,8 @@ async function detect() {
   if (sam.oversized) text += `; ${plural(sam.oversized, "mask")} that spread far beyond the candidate specimen left out`;
   const large = largeSpecimens();
   if (large.length) text += `. Specimen${large.length > 1 ? "s" : ""} ${numbersText(large)} ${large.length > 1 ? "are" : "is"} more than ${LARGE_SPECIMEN_RATIO} times the median specimen area; check that each is one specimen`;
-  const edge = edgeSpecimens();
-  if (edge.length) text += `. ${plural(edge.length, "specimen")} ${edge.length > 1 ? "touch" : "touches"} the image edge (${numbersText(edge)}); their outlines are cut off, so consider Remove specimens on the image edge`;
+  const onEdge = edgeSpecimens();
+  if (onEdge.length) text += `. ${plural(onEdge.length, "specimen")} ${onEdge.length > 1 ? "touch" : "touches"} the image edge (${numbersText(onEdge)}); their outlines are cut off, so consider Remove specimens on the image edge`;
   say(text + ".");
 }
 function largeSpecimens() {
@@ -133,7 +135,7 @@ function largeSpecimens() {
 const edgeSpecimens = () => S.specimens.map((s, i) => [touchesEdge(s.ring, S.image.width, S.image.height, EDGE_MARGIN_PX), i]).filter(([e]) => e).map(([, i]) => i);
 
 // ---------- review ----------
-function remember() { S.history.push({ specimens: S.specimens.slice(), points: S.points.map((p) => [...p]), scaleSource: S.scaleSource, edits: { ...S.edits }, sizeFilters: S.sizeFilters.slice() }); if (S.history.length > 50) S.history.shift(); }
+function remember() { S.marked = new Set(); S.history.push({ specimens: S.specimens.slice(), points: S.points.map((p) => [...p]), scaleSource: S.scaleSource, edits: { ...S.edits }, sizeFilters: S.sizeFilters.slice() }); if (S.history.length > 50) S.history.shift(); }
 function countEdit(kind, n = 1) { S.edits[kind] = (S.edits[kind] || 0) + n; }
 $("undo").addEventListener("click", () => guard(() => {
   const last = S.history.pop(); if (!last) fail("Nothing to undo.");
@@ -250,6 +252,7 @@ canvas.addEventListener("click", (e) => {
 function onClick(mode, x, y) {
   if (mode === "zoom") return zoomAt(x, y);
   if (mode === "scale") return markScale(x, y);
+  if (mode === "add") return addWithPoint(x, y); // also when detection found nothing
   if (!S.specimens.length) fail("Detect specimens first.");
   const i = maskAt(x, y);
   if (mode === "inspect") {
@@ -269,6 +272,20 @@ function onClick(mode, x, y) {
     remember(); S.specimens.splice(i, 1); S.selected = null; rebuild();
     say(`Removed specimen ${i + 1}; ${plural(S.specimens.length, "specimen")} in the current review.`);
   }
+}
+// "Add a missed specimen": SAM's outline of the specimen under one click (one_point_prompt).
+async function addWithPoint(x, y) {
+  const { width: W, height: H } = S.image, px = Math.round(x), py = Math.round(y);
+  const covered = S.specimens.some(({ mask: m }) => px >= m.x && py >= m.y && px < m.x + m.w && py < m.y + m.h && m.data[(py - m.y) * m.w + px - m.x]);
+  if (covered) fail("Click an unmasked specimen to add it.");
+  if (!S.feats) fail("Detect specimens first: adding uses the image encoding made then.");
+  S.busy = true; refreshButtons(); say("Outlining the specimen…"); await tick();
+  const r = await pointMask(ort, S.sessions.dec, S.feats, H, W, x, y), m = r && r.mask;
+  if (!m || m.area < 3) fail("SAM did not find a specimen at that point. Try the box tool instead.");
+  if (!(px >= m.x && py >= m.y && px < m.x + m.w && py < m.y + m.h && m.data[(py - m.y) * m.w + px - m.x])) fail("SAM did not find a specimen containing that point.");
+  remember(); S.specimens.push({ score: r.score, box: [m.x, m.y, m.x + m.w - 1, m.y + m.h - 1], mask: m, ring: traceRing(m) });
+  S.selected = S.specimens.length - 1; rebuild();
+  say(`${plural(S.specimens.length, "specimen")} in the current review. If SAM outlined only part of the specimen, click Undo and use Add a specimen with a box.`);
 }
 async function addWithBox(a, b) {
   const { width: W, height: H } = S.image;
@@ -405,6 +422,43 @@ function tagClick(i) {
   S.selected = null; rebuild(); renderTagCounts();
   say(`Specimen ${i + 1} ${s.tag === name ? `is no longer tagged ${name}` : `tagged ${name}`}. ${tagCountsText()}`);
 }
+
+// ---------- filter by measurement (as the desktop app: specimens outside the range are outlined in red first) ----------
+function filterValues() { // values of one table column, in the table's units, and the unit
+  const column = $("filter-choice").value, kind = TABLE_COLUMNS.find(([c]) => c === column)[2], ppm = calibration();
+  const f = ppm || kind === "ratio" ? 1 : kind === "area" ? 1e-6 : 1e-3;
+  return { column, kind, values: rows().map((r) => r[column] * f), unit: { area: ppm ? "mm²" : "px²", length: ppm ? "mm" : "px", ratio: "" }[kind] };
+}
+const outsideRange = (values, lo, hi) => values.map((v, i) => [v, i]).filter(([v]) => (lo !== null && v < lo) || (hi !== null && v > hi)).map(([, i]) => i);
+function previewFilter() {
+  if (!S.specimens.length || !$("filter-choice").value) return;
+  const lo = num("filter-low"), hi = num("filter-high");
+  if (lo !== null && hi !== null && lo > hi) fail("The lower limit is above the upper limit.");
+  const { values, unit } = filterValues(), outside = outsideRange(values, lo, hi), name = $("filter-choice").selectedOptions[0].textContent;
+  S.marked = new Set(outside); rebuild(false);
+  const bounds = `${name} from ${lo === null ? "–" : lo} to ${hi === null ? "–" : hi} ${unit}`.trim();
+  say(outside.length ? `${plural(outside.length, "specimen")} outside ${bounds}, outlined in red: ${numbersText(outside)}. Click Remove specimens outside the range to delete them.` : `All ${values.length} specimens are within ${bounds}.`);
+}
+$("filter-choice").addEventListener("change", () => guard(() => {
+  if (!S.specimens.length || !$("filter-choice").value) return;
+  const { kind, values } = filterValues(), d = kind === "area" ? 5 : 4, step = 10 ** d, v = values.filter(Number.isFinite);
+  // Round outwards, so the filled range keeps every specimen until it is narrowed.
+  $("filter-low").value = String(+(Math.floor(Math.min(...v) * step) / step).toFixed(d)); $("filter-high").value = String(+(Math.ceil(Math.max(...v) * step) / step).toFixed(d));
+  previewFilter();
+}));
+for (const id of ["filter-low", "filter-high"]) $(id).addEventListener("input", () => guard(previewFilter));
+$("filter-apply").addEventListener("click", () => guard(() => {
+  if (!S.specimens.length) fail("Detect specimens first.");
+  if (!$("filter-choice").value) fail("Choose a measurement to filter by.");
+  const lo = num("filter-low"), hi = num("filter-high");
+  if (lo === null && hi === null) fail("Enter a lower limit, an upper limit, or both.");
+  if (lo !== null && hi !== null && lo > hi) fail("The lower limit is above the upper limit.");
+  const { column, values, unit } = filterValues(), outside = new Set(outsideRange(values, lo, hi)), name = $("filter-choice").selectedOptions[0].textContent;
+  if (!outside.size) { S.marked = new Set(); rebuild(false); say(`No specimens are outside that range of ${name}.`); return; }
+  remember(); S.specimens = S.specimens.filter((_, i) => !outside.has(i)); S.selected = null;
+  S.sizeFilters.push({ measurement: column, min: lo, max: hi, unit, removed: outside.size }); rebuild();
+  say(`Removed ${plural(outside.size, "specimen")} outside the range of ${name}; ${S.specimens.length} remain. Undo brings them back.`);
+}));
 
 $("remove-small").addEventListener("click", () => guard(() => {
   if (!S.specimens.length) fail("Detect specimens first.");
@@ -561,6 +615,8 @@ async function exportZip() {
   files.push({ name: "size_distribution.png", data: await sizeHistogram(data.map((r) => r.max_feret_diameter_mm * 1000), "Max Feret diameter (µm)") });
   const masks = S.specimens.map((s) => s.mask), colors = S.specimens.map((s, i) => specimenColor(s, i));
   files.push({ name: "labelled_specimens.png", data: await labelledFigure(rgba, W, H, masks, colors, masks.map(labelPoint), `${meta.sample_id}: ${n} specimens, numbered by foram_id`) });
+  if (S.detection) { const d = S.detection;
+    files.push({ name: "segmentation_steps.png", data: await segmentationSteps(rgba, W, H, d.prob, d.edge, d.boxes, d.masks, d.dropped) }); }
   files.push({ name: `${meta.image_id}_labels.png`, data: await encodePNG(labelImage16(masks, W, H), W, H, 1, 16) });
   const now = new Date(), folder = `specimens/${name.replace(/\.[^.]+$/, "")}_${stamp(now)}_${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
   const field = (v) => { const t = v === null || v === undefined ? "" : String(v); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
@@ -588,11 +644,15 @@ function rebuild(full = true) { // redraw the masks onto the full-size picture, 
   if (!S.base || S.base.width !== W || S.base.height !== H) S.base = new OffscreenCanvas(W, H);
   const out = new ImageData(new Uint8ClampedArray(rgba), W, H), d = out.data;
   S.specimens.forEach((s, n) => {
-    const m = s.mask, [r, g, b] = n === S.selected ? SELECTED : specimenColor(s, n);
+    const m = s.mask, marked = S.marked.has(n), [r, g, b] = n === S.selected ? SELECTED : specimenColor(s, n);
     for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) {
       if (!m.data[y * m.w + x]) continue;
       const edge = y === 0 || x === 0 || y === m.h - 1 || x === m.w - 1 || !m.data[(y - 1) * m.w + x] || !m.data[(y + 1) * m.w + x] || !m.data[y * m.w + x - 1] || !m.data[y * m.w + x + 1];
       const p = ((y + m.y) * W + x + m.x) * 4, a = edge ? 1 : n === S.selected ? (S.fixing ? 0.12 : 0.45) : 0.28; // see-through while painting
+      if (marked) { // outside the filter's range: a red band 3 px wide inside the outline, visible at any zoom
+        const near = (dx, dy) => { const X = x + dx, Y = y + dy; return X < 0 || Y < 0 || X >= m.w || Y >= m.h || !m.data[Y * m.w + X]; };
+        if (edge || near(-2, 0) || near(2, 0) || near(0, -2) || near(0, 2) || near(-3, 0) || near(3, 0) || near(0, -3) || near(0, 3)) { d[p] = 255; d[p + 1] = 40; d[p + 2] = 40; continue; }
+      }
       d[p] = d[p] * (1 - a) + r * a; d[p + 1] = d[p + 1] * (1 - a) + g * a; d[p + 2] = d[p + 2] * (1 - a) + b * a;
     }
   });
@@ -650,7 +710,7 @@ async function guard(fn) {
 }
 
 // Hooks for automated tests: load outlines from a label image instead of detecting.
-window.SEF = { state: S, rebuild, exportCSV, exportZip, onClick, parseNumbers, maskAt, startFix, paintAt, applyFix, endFix,
+window.SEF = { state: S, rebuild, exportCSV, exportZip, onClick, addWithPoint, parseNumbers, maskAt, startFix, paintAt, applyFix, endFix,
   loadLabels(labels) { // labels: Uint16Array H*W, 0 = background
     const { width: W, height: H } = S.image, out = [];
     let n = 0; for (let i = 0; i < labels.length; i++) if (labels[i] > n) n = labels[i];
@@ -663,5 +723,5 @@ window.SEF = { state: S, rebuild, exportCSV, exportZip, onClick, parseNumbers, m
       const mask = largestComponent({ x: x0, y: y0, w, h, data, area });
       out.push({ score: 1, box: [x0, y0, x1, y1], mask, ring: traceRing(mask) });
     }
-    S.specimens = out; S.initialCount = out.length; S.initial = new Set(out.map((s) => s.mask)); rebuild();
+    S.specimens = out; S.initialCount = out.length; S.initial = new Set(out.map((s) => s.mask)); S.detection = null; S.marked = new Set(); rebuild();
   } };

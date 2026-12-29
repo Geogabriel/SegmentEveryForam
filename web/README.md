@@ -11,10 +11,12 @@ marking, and `foram_data.csv` in the desktop app's format.
 mask with a brush (green adds, red cuts), class tags (a `class` column and
 per-class summary rows), remove specimens below a minimum size, the on-page
 summary table and size histogram (for all specimens or one class, the selected
-specimen marked), and the desktop
+specimen marked), "Add a missed specimen" with one click (SAM point prompt),
+filter by measurement (outside the range outlined in red, then removed), and the desktop
 app's whole ZIP: `foram_data.csv`, `foram_summary.csv`, the 16-bit label mask,
 specimen crops and masks with `manifest.csv`, `labelled_specimens.png`,
-`size_distribution.png` and `processing_log.json`.
+`size_distribution.png`, `segmentation_steps.png` (after a detection) and
+`processing_log.json`.
 Stage 3: hosting (page on GitHub Pages, models on Hugging Face), model caching,
 a background worker.
 
@@ -44,7 +46,7 @@ SAM's three masks, as detection does (the desktop tool asks for one mask), and
 browsers open PNG and JPEG but not TIFF. The browser keeps each mask as pixels,
 where the desktop app keeps a simplified polygon, so masks made by split, merge
 or the brush differ slightly from the desktop's (merged masks up to 1.5 % in
-area, split pieces about 0.96 IoU); unedited masks are identical. The ZIP has no
-`segmentation_steps.png`, the point-click "Add" tool and the measurement range
-filter are not in the browser yet, and the processing log names the browser
-build and ONNX Runtime Web in place of Python package versions.
+area, split pieces about 0.96 IoU); unedited masks are identical. "Add a missed specimen" keeps SAM's mask as pixels,
+where the desktop traces a sub-pixel contour through it, so its outline sits
+about half a pixel further out. The processing log names the browser build and
+ONNX Runtime Web in place of Python package versions.

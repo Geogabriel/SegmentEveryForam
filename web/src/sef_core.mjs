@@ -39,7 +39,7 @@ function weights() {
 // rgb: Uint8ClampedArray or Uint8Array, H*W*3 (RGB, row-major).
 export async function unetInterior(ort, session, rgb, height, width, { batch = 8, progress } = {}) {
   const { tiles, paddedHeight: PH, paddedWidth: PW } = unetTiles(height, width);
-  const W = weights(), acc = new Float64Array(PH * PW);
+  const W = weights(), acc = new Float64Array(PH * PW), accEdge = new Float64Array(PH * PW);
   const inputName = session.inputNames[0];
   for (let start = 0; start < tiles.length; start += batch) {
     const chunk = tiles.slice(start, start + batch);
@@ -66,14 +66,16 @@ export async function unetInterior(ort, session, rgb, height, width, { batch = 8
           const a = logits[p], c1 = logits[p + 1], c2 = logits[p + 2], m = Math.max(a, c1, c2);
           const e0 = Math.exp(a - m), e1 = Math.exp(c1 - m), e2 = Math.exp(c2 - m);
           acc[(t.y + i) * PW + t.x + j] += (e1 / (e0 + e1 + e2)) * w[i * TILE + j];
+          accEdge[(t.y + i) * PW + t.x + j] += (e2 / (e0 + e1 + e2)) * w[i * TILE + j];
         }
     });
     if (progress) await progress(Math.min(start + batch, tiles.length), tiles.length);
   }
-  const prob = new Float32Array(height * width);
+  // prob: the interior class (detection uses it); edge: the boundary class, for the segmentation-steps figure.
+  const prob = new Float32Array(height * width), edge = new Float32Array(height * width);
   for (let y = 0; y < height; y++)
-    for (let x = 0; x < width; x++) prob[y * width + x] = acc[y * PW + x + HALF];
-  return { prob, tiles: tiles.length };
+    for (let x = 0; x < width; x++) { prob[y * width + x] = acc[y * PW + x + HALF]; edge[y * width + x] = accEdge[y * PW + x + HALF]; }
+  return { prob, edge, tiles: tiles.length };
 }
 
 // 4-connected components of mask, labelled in raster order like skimage.measure.label.
@@ -272,6 +274,23 @@ export async function boxMask(ort, decoder, feats, height, width, box) {
   for (let i = 1; i < 3; i++) if (scores[i] > scores[best]) best = i;
   const m = maskCrop(out.masks.data, best * 256 * 256, height, width, { ty: upsampleTaps(256, height), tx: upsampleTaps(256, width) });
   return m ? { score: scores[best], mask: largestComponent(m) } : null;
+}
+
+// SAM's mask for one clicked point (one_point_prompt): of the three masks, those covering at most half
+// the image; the best scoring one, its largest part kept. SAM pads a point prompt as it does in Python.
+export async function pointMask(ort, decoder, feats, height, width, x, y) {
+  const out = await decoder.run({
+    image_embed: feats.image_embed, high_res_0: feats.high_res_0, high_res_1: feats.high_res_1,
+    point_coords: new ort.Tensor("float32", new Float32Array([x * (1024 / width), y * (1024 / height)]), [1, 1, 2]),
+    point_labels: new ort.Tensor("int32", new Int32Array([1]), [1, 1]),
+  });
+  const scores = out.scores.data, taps = { ty: upsampleTaps(256, height), tx: upsampleTaps(256, width) };
+  let best = null;
+  for (let i = 0; i < 3; i++) {
+    const m = maskCrop(out.masks.data, i * 256 * 256, height, width, taps);
+    if (m && m.area <= 0.5 * height * width && (!best || scores[i] > best.score)) best = { score: scores[i], mask: m };
+  }
+  return best ? { score: best.score, mask: largestComponent(best.mask) } : null;
 }
 
 // Masks lying inside a larger mask, and piles (remove_nested_polygons): a mask with at least 95 % of its
