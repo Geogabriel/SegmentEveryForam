@@ -453,7 +453,7 @@ function rows(ppm = calibration() || 1, meta = { image_id: "", sample_id: "", sp
 const csvColumns = () => (anyTagged() ? [...COLUMNS.slice(0, COLUMNS.indexOf("foram_id") + 1), "class", ...COLUMNS.slice(COLUMNS.indexOf("foram_id") + 1)] : COLUMNS);
 function renderTable() {
   const table = $("table");
-  if (!S.image || !S.specimens.length) { table.innerHTML = ""; $("table-note").textContent = ""; return; }
+  if (!S.image || !S.specimens.length) { table.innerHTML = ""; $("table-note").textContent = ""; renderSummary(); return; }
   const ppm = calibration(), data = rows(), edge = new Set(edgeSpecimens());
   const unit = { area: ppm ? " (mm²)" : " (px²)", length: ppm ? " (mm)" : " (px)", ratio: "" };
   const tagged = anyTagged(), head = ["#", ...(tagged ? ["Class"] : []), ...(edge.size ? ["Edge"] : []), ...TABLE_COLUMNS.map(([, n, k]) => n + unit[k])];
@@ -461,7 +461,42 @@ function renderTable() {
   table.innerHTML = `<thead><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>` +
     data.map((r, i) => `<tr data-i="${i}"${i === S.selected ? ' class="sel"' : ""}><td>${i + 1}</td>${tagged ? `<td style="text-align:left">${(r.class || "").replace(/</g, "&lt;")}</td>` : ""}${edge.size ? `<td>${edge.has(i) ? "yes" : ""}</td>` : ""}${TABLE_COLUMNS.map(([c, , k]) => `<td>${fmt(r[c], k)}</td>`).join("")}</tr>`).join("") + "</tbody>";
   $("table-note").textContent = ppm ? "" : "Sizes are in pixels until the scale is set.";
+  renderSummary();
 }
+// ---------- summary and size distribution (as the desktop app's, for all specimens or one class) ----------
+const ALL_SPECIMENS = "All specimens";
+function renderSummary() {
+  const table = $("summary"), pick = $("summary-group");
+  if (!S.image || !S.specimens.length) { table.innerHTML = ""; $("histogram").removeAttribute("src"); $("summary-title").textContent = "Summary"; return; }
+  const ppm = calibration(), data = rows(), tags = S.specimens.map((s) => s.tag || null);
+  const present = S.classes.filter((c) => tags.includes(c)), groups = [ALL_SPECIMENS, ...present, ...(present.length && tags.includes(null) ? ["Untagged"] : [])];
+  const group = groups.includes(pick.value) ? pick.value : ALL_SPECIMENS;
+  pick.innerHTML = groups.map((g) => `<option${g === group ? " selected" : ""}>${g.replace(/</g, "&lt;")}</option>`).join("");
+  const idx = data.map((_, i) => i).filter((i) => group === ALL_SPECIMENS || tags[i] === (group === "Untagged" ? null : group));
+  const subset = idx.map((i) => data[i]), n = subset.length;
+  $("summary-title").textContent = `Summary of ${plural(n, "specimen")}${group !== ALL_SPECIMENS ? ` (${group})` : ""}${ppm ? "" : " (pixels until the scale is set)"}`;
+  // Mean, SD, median and 95th percentile of each column of the measurement table, rounded as on the desktop.
+  const unit = { area: ppm ? " (mm²)" : " (px²)", length: ppm ? " (mm)" : " (px)", ratio: "" };
+  const scaleOf = (k) => (ppm || k === "ratio" ? 1 : k === "area" ? 1e-6 : 1e-3);
+  const body = TABLE_COLUMNS.map(([c, name, k]) => {
+    const v = subset.map((r) => r[c] * scaleOf(k)).filter(Number.isFinite).sort((a, b) => a - b), d = k === "ratio" ? 3 : ppm ? (k === "area" ? 5 : 4) : 1;
+    const mean = v.reduce((a, b) => a + b, 0) / v.length, sd = v.length > 1 ? Math.sqrt(v.reduce((a, b) => a + (b - mean) ** 2, 0) / (v.length - 1)) : NaN;
+    const q = (p) => { const pos = (v.length - 1) * p, lo = Math.floor(pos); return v[lo] + (v[Math.ceil(pos)] - v[lo]) * (pos - lo); };
+    const f = (x) => (v.length && Number.isFinite(x) ? x.toFixed(d) : "");
+    return `<tr><td>${name}${unit[k]}</td><td>${f(mean)}</td><td>${f(sd)}</td><td>${f(q(0.5))}</td><td>${f(q(0.95))}</td></tr>`;
+  });
+  table.innerHTML = "<thead><tr><th>Measurement</th><th>Mean</th><th>SD</th><th>Median</th><th>95th pct.</th></tr></thead><tbody>" + body.join("") + "</tbody>";
+  // Size distribution: µm once calibrated, pixels before; the selected specimen marked when it is in the group.
+  const column = $("hist-choice").value, factor = ppm ? 1000 : 1e-3, name = $("hist-choice").selectedOptions[0].textContent;
+  const values = subset.map((r) => r[column] * factor), hi = idx.indexOf(S.selected);
+  const job = (S.histJob = (S.histJob || 0) + 1);
+  sizeHistogram(values, `${name} (${ppm ? "µm" : "px"})`, hi >= 0 ? values[hi] : null, [500, 360]).then((png) => {
+    if (job !== S.histJob) return; // a newer one is on its way
+    const old = $("histogram").src; $("histogram").src = URL.createObjectURL(new Blob([png], { type: "image/png" })); if (old.startsWith("blob:")) URL.revokeObjectURL(old);
+  });
+}
+for (const id of ["summary-group", "hist-choice"]) $(id).addEventListener("change", renderSummary);
+
 $("table").addEventListener("click", (e) => { const tr = e.target.closest("tr[data-i]"); if (tr) { S.selected = +tr.dataset.i; rebuild(false); } });
 
 function exportSetup() { // calibration, metadata, file-safe sample name and the measurement rows

@@ -41,6 +41,12 @@
   .swatch { display:inline-block; width:11px; height:11px; border-radius:3px; margin-right:4px; vertical-align:-1px; }
   input#new-class { background:#0c0e12; color:var(--text); border:1px solid var(--line); border-radius:7px; padding:6px 8px; font:inherit; }
   #view.paint { cursor:none; }
+  .analysis { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1.15fr); gap:14px; align-items:start; }
+  @media (max-width:1100px) { .analysis { grid-template-columns:1fr; } }
+  #histogram { width:100%; border-radius:8px; background:#fff; display:block; }
+  label.pick { color:var(--muted); font-size:13px; }
+  select { background:#0c0e12; color:var(--text); border:1px solid var(--line); border-radius:7px; padding:5px 8px; font:inherit; margin-left:6px; }
+  #summary td:first-child, #summary th:first-child { text-align:left; }
   .hidden { display:none; } #count { color:var(--muted); font-weight:600; }
 </style>
 </head>
@@ -117,6 +123,16 @@
     <div>
       <div class="card" style="padding:8px"><div id="viewer"><canvas id="view"></canvas></div></div>
       <div class="card"><h2>Measurements</h2><div class="note" id="table-note"></div><div class="table-wrap"><table id="table"></table></div></div>
+      <div class="card">
+        <h2 id="summary-title">Summary</h2>
+        <div class="row" style="margin:0 0 10px">
+          <label class="pick">Summary for <select id="summary-group"><option>All specimens</option></select></label>
+          <label class="pick">Size distribution <select id="hist-choice">
+            <option value="max_feret_diameter_mm">Max Feret diameter</option><option value="major_diameter_mm">Major axis (ellipse)</option>
+            <option value="min_feret_diameter_mm">Min Feret diameter (sieve check)</option><option value="equivalent_diameter_mm">Equivalent diameter</option></select></label>
+        </div>
+        <div class="analysis"><div class="table-wrap"><table id="summary"></table></div><img id="histogram" alt="Size distribution"></div>
+      </div>
     </div>
   </div>
 </main>

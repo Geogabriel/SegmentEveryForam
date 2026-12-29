@@ -133,8 +133,9 @@ export function histogramEdges(values) {
 }
 
 // The size distribution as in the desktop app: histogram, median (dashed) and 95th percentile (dotted) (size_distribution.png).
-export async function sizeHistogram(values, label) {
-  const v = values.filter(Number.isFinite), s = 2, W = 750 * s / 1, H = 510 * s / 1;
+// size: the figure in CSS pixels before the 2x scale (the ZIP's is the desktop's 5 x 3.4 inches at 150 dpi).
+export async function sizeHistogram(values, label, highlight = null, size = [750, 510]) {
+  const v = values.filter(Number.isFinite), s = 2, W = size[0] * s, H = size[1] * s;
   const c = new OffscreenCanvas(W, H), g = c.getContext("2d"), L = 70 * s, R = 20 * s, T = 34 * s, B = 52 * s;
   g.fillStyle = "#fff"; g.fillRect(0, 0, W, H);
   g.fillStyle = "#222"; g.textAlign = "center"; g.font = `${13 * s}px system-ui, sans-serif`;
@@ -156,8 +157,13 @@ export async function sizeHistogram(values, label) {
   g.textAlign = "right"; g.textBaseline = "middle"; const ystep = Math.max(1, niceStep(top / 5));
   for (let n = 0; n <= top; n += ystep) { g.fillText(String(n), L - 7 * s, Y(n)); g.beginPath(); g.moveTo(L - 4 * s, Y(n)); g.lineTo(L, Y(n)); g.stroke(); }
   g.textAlign = "left"; g.font = `${10 * s}px system-ui, sans-serif`;
-  const key = [[`median ${sig4(median)}`, [6 * s, 4 * s]], [`95th percentile ${sig4(p95)}`, [1.5 * s, 3 * s]]];
-  key.forEach(([text, dash], i) => { const y = T + 10 * s + i * 16 * s, x = W - R - 175 * s; g.setLineDash(dash); g.strokeStyle = "#404040"; g.lineWidth = 1.2 * s; g.beginPath(); g.moveTo(x, y); g.lineTo(x + 26 * s, y); g.stroke(); g.setLineDash([]); g.fillText(text, x + 32 * s, y); });
+  const key = [[`median ${sig4(median)}`, [6 * s, 4 * s], "#404040", 1.2], [`95th percentile ${sig4(p95)}`, [1.5 * s, 3 * s], "#404040", 1.2]];
+  if (Number.isFinite(highlight)) { // the selected specimen, in the review's highlight colour
+    g.setLineDash([]); g.strokeStyle = "#ffd900"; g.lineWidth = 2.5 * s; g.beginPath(); g.moveTo(X(highlight), T); g.lineTo(X(highlight), H - B); g.stroke();
+    key.push([`selected ${sig4(highlight)}`, [], "#ffd900", 2.5]);
+  }
+  g.fillStyle = "rgba(255,255,255,0.85)"; g.fillRect(W - R - 182 * s, T + 1 * s, 180 * s, key.length * 16 * s + 3 * s); g.fillStyle = "#222";
+  key.forEach(([text, dash, color, width], i) => { const y = T + 10 * s + i * 16 * s, x = W - R - 175 * s; g.setLineDash(dash); g.strokeStyle = color; g.lineWidth = width * s; g.beginPath(); g.moveTo(x, y); g.lineTo(x + 26 * s, y); g.stroke(); g.setLineDash([]); g.fillText(text, x + 32 * s, y); });
   return pngBytes(c);
 }
 const niceStep = (raw) => { const p = 10 ** Math.floor(Math.log10(raw)), f = raw / p; return (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * p; };

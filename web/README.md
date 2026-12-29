@@ -9,7 +9,9 @@ remove edge specimens, add a specimen with a box, undo), scale-bar detection and
 marking, and `foram_data.csv` in the desktop app's format.
 **Stage 2 (this version):** merge two masks, split touching specimens, fix a
 mask with a brush (green adds, red cuts), class tags (a `class` column and
-per-class summary rows), remove specimens below a minimum size, and the desktop
+per-class summary rows), remove specimens below a minimum size, the on-page
+summary table and size histogram (for all specimens or one class, the selected
+specimen marked), and the desktop
 app's whole ZIP: `foram_data.csv`, `foram_summary.csv`, the 16-bit label mask,
 specimen crops and masks with `manifest.csv`, `labelled_specimens.png`,
 `size_distribution.png` and `processing_log.json`.
@@ -35,7 +37,7 @@ reference data from SEF):
 | `sef_scalebar.mjs` | `find_scale_bars`, `snap_to_scale_bar` | six images, identical candidates |
 | `sef_edit.mjs` | `split_mask`, `merge_polygons`, `apply_fix` | split: the same decision as Python in six cases (two, three and unequal touching disks split; a disk, a disk with a bump and a real shell not); merge: the same decision at 0, 4, 12 and 40 px gaps, areas within 1.5 %; brush cuts, adds, drops crumbs under 5 % |
 | `sef_export.mjs` | `summarize_foram_morphometrics`, `save_label_png`, `export_specimens`, `plot_size_distribution`'s bins | summary of example 3, untagged and with four classes: every value within 4e-16; label mask identical to the desktop's `labels.png`; all 30 crops and masks identical to `export_specimens`; histogram bins identical to numpy's |
-| `index.html` | the web app | example 3's desktop outlines give the desktop app's `foram_data.csv` (same columns and rows, values within 2e-12); in headless Chrome every stage 2 tool runs without errors and both ZIPs (unedited and edited, tagged) open, with the checks above holding for the files inside |
+| `index.html` | the web app | example 3's desktop outlines give the desktop app's `foram_data.csv` (same columns and rows, values within 2e-12); the on-page summary (all specimens, and one class) identical to the desktop's `summary_table`; in headless Chrome every stage 2 tool runs without errors and both ZIPs (unedited and edited, tagged) open, with the checks above holding for the files inside |
 
 Differences from the desktop app: "Add a specimen with a box" uses the best of
 SAM's three masks, as detection does (the desktop tool asks for one mask), and
