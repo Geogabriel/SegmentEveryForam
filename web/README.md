@@ -45,8 +45,9 @@ Differences from the desktop app: "Add a specimen with a box" uses the best of
 SAM's three masks, as detection does (the desktop tool asks for one mask), and
 browsers open PNG and JPEG but not TIFF. The browser keeps each mask as pixels,
 where the desktop app keeps a simplified polygon, so masks made by split, merge
-or the brush differ slightly from the desktop's (merged masks up to 1.5 % in
-area, split pieces about 0.96 IoU); unedited masks are identical. "Add a missed specimen" keeps SAM's mask as pixels,
+or the brush differ slightly from the desktop's (merged masks about 1 % smaller
+in area; split pieces 0.98-1.00 IoU since PR #77 fixed a half-pixel shift in the
+desktop's edits); unedited masks are identical. "Add a missed specimen" keeps SAM's mask as pixels,
 where the desktop traces a sub-pixel contour through it, so its outline sits
 about half a pixel further out. The processing log names the browser build and
 ONNX Runtime Web in place of Python package versions.
