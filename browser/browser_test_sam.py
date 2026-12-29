@@ -3,7 +3,7 @@
 Step 2 of the browser test. Run it in the SEF environment (the desktop app's
 installer sets one up), from the repository folder:
 
-    python -m pip install onnx onnxruntime
+    python -m pip install onnx onnxruntime onnxslim
     python browser/browser_test_sam.py
 
 It writes sam_encoder.onnx (run once per image) and sam_decoder.onnx (run once
@@ -87,7 +87,12 @@ def export(module, args, path, input_names, output_names, dynamic_axes):
     except TypeError:  # older PyTorch without the dynamo argument
         torch.onnx.export(module, args, str(path), input_names=input_names, output_names=output_names,
                           dynamic_axes=dynamic_axes, opset_version=17)
+    import onnxslim
+
     model = onnx.load(str(path), load_external_data=True)
+    # Fold the fixed-size shape arithmetic and branches the tracer leaves behind: ONNX Runtime
+    # Web refuses the encoder's unfolded branch, whose two sides disagree on a shape.
+    model = onnxslim.slim(model)
     onnx.save(model, str(path), save_as_external_data=False)  # one file: the browser cannot load external data
     for extra in path.parent.glob(path.name + ".data"):
         extra.unlink()
