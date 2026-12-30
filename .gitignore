@@ -152,3 +152,6 @@ space_build/
 
 # built browser site (published from the gh-pages branch)
 /web/site/
+# ONNX models made by web/convert/ (too big for git; published on Hugging Face)
+/browser_test/
+*.onnx

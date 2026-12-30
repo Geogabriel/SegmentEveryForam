@@ -1,6 +1,6 @@
 """Convert SEF's U-Net to ONNX and check it against Keras on every tile of an image.
 
-Usage: python browser/convert_unet_onnx.py best_val_loss.keras forams_example_3.jpg unet.onnx
+Usage: python web/convert/convert_unet_onnx.py best_val_loss.keras forams_example_3.jpg unet.onnx
 
 Runs on the TensorFlow backend, the one the U-Net was trained on, so the ONNX
 model keeps TensorFlow's padding for the transposed convolutions (see

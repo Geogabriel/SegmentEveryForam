@@ -4,7 +4,7 @@ Step 2 of the browser test. Run it in the SEF environment (the desktop app's
 installer sets one up), from the repository folder:
 
     python -m pip install onnx onnxruntime onnxslim
-    python browser/browser_test_sam.py
+    python web/convert/export_sam_onnx.py
 
 It writes sam_encoder.onnx (run once per image) and sam_decoder.onnx (run once
 per box) to ./browser_test/, then runs SEF's U-Net on example 3 to get the same

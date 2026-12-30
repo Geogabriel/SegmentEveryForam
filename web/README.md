@@ -7,7 +7,7 @@ ONNX Runtime Web: no install, no GPU server, and images never leave the computer
 SEF's other mask rules), review (inspect, zoom, remove by click or by number,
 remove edge specimens, add a specimen with a box, undo), scale-bar detection and
 marking, and `foram_data.csv` in the desktop app's format.
-**Stage 2 (this version):** merge two masks, split touching specimens, fix a
+**Stage 2:** merge two masks, split touching specimens, fix a
 mask with a brush (green adds, red cuts), class tags (a `class` column and
 per-class summary rows), remove specimens below a minimum size, the on-page
 summary table and size histogram (for all specimens or one class, the selected
@@ -18,7 +18,7 @@ app's whole ZIP: `foram_data.csv`, `foram_summary.csv`, the 16-bit label mask,
 specimen crops and masks with `manifest.csv`, `labelled_specimens.png`,
 `size_distribution.png`, `segmentation_steps.png` (after a detection) and
 `processing_log.json`.
-**Stage 3 (in progress):** the models come from the Hugging Face repository
+**Stage 3 (this version, live at <https://geogabriel.github.io/SegmentEveryForam/>):** the models come from the Hugging Face repository
 `Geogabriel/SegmentEveryForam-onnx` (pinned in `models.json` by revision, size
 and SHA-256) and are kept in the browser's Cache Storage after the first visit;
 picking the files from the computer still works. All model work runs in a
@@ -26,13 +26,34 @@ background worker (`sef_worker.mjs`), so the page stays responsive. `build.py`
 also writes `site/`, the version for GitHub Pages, which adds
 [coi-serviceworker](https://github.com/gzuidhof/coi-serviceworker) (MIT,
 `vendor/`) so the page is cross-origin isolated and the processor path uses
-every core.
+every core. On the author's laptop (Chrome 159), example 2 took 8.3 s on WebGPU
+and 19.1 s on WebAssembly with 8 threads (60 s with one).
 
 ## Use it
 
-Open `index.html` in Chrome or Edge (it is one self-contained file) and pick the
-three models: `unet.onnx` from `browser/convert_unet_onnx.py`, and
-`sam_encoder.onnx` and `sam_decoder.onnx` from `browser/browser_test_sam.py`.
+Open <https://geogabriel.github.io/SegmentEveryForam/> in Chrome or Edge. Or
+open `index.html` from this folder (one self-contained file); it downloads the
+same models, or pick the three files under "Use model files from this computer".
+
+## Make the models
+
+The ONNX files are too big for git (the SAM encoder is over GitHub's 100 MB
+limit); they are on Hugging Face at
+[Geogabriel/SegmentEveryForam-onnx](https://huggingface.co/Geogabriel/SegmentEveryForam-onnx),
+and these scripts make and check them:
+
+| Model | Script | Check |
+|---|---|---|
+| `unet.onnx` | `python web/convert/convert_unet_onnx.py best_val_loss.keras forams_example_3.jpg unet.onnx` (TensorFlow backend) | on example 3's 187 tiles no pixel changes class; largest probability difference 3.7e-6 |
+| `sam_encoder.onnx`, `sam_decoder.onnx` | `python web/convert/export_sam_onnx.py` (in the SEF environment, with the desktop app's SAM 2.1 Tiny weights; writes to `browser_test/`) | on example 3 the same mask as PyTorch for all 36 boxes, 0 pixels different. The graphs are simplified with onnxslim, since ONNX Runtime Web refuses the unsimplified encoder |
+
+After uploading new models, put the new revision, sizes and SHA-256 in
+`models.json` and rebuild; the page refuses files that do not match.
+
+## Publish
+
+`python web/build.py` also writes `web/site/` (ignored by git). Copy its files to
+the `gh-pages` branch, which GitHub Pages serves.
 
 ## Build and test
 
