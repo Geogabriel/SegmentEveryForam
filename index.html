@@ -135,8 +135,8 @@
         <label class="field"><span>Species</span><input id="species"></label>
         <label class="field"><span>Depth (CCSF)</span><input id="depth" inputmode="decimal"></label>
         <label class="field"><span>Age (Ma)</span><input id="age" inputmode="decimal"></label>
-        <div class="row"><button id="export-zip" disabled>Download everything (ZIP)</button><button class="secondary" id="export" disabled>Measurements only (CSV)</button></div>
-        <div class="note">The ZIP holds foram_data.csv, foram_summary.csv, a 16-bit label mask, specimen crops and masks with a manifest, three figures and processing_log.json.</div>
+        <div class="row"><button id="export-zip" disabled>Download everything (ZIP)</button><button class="secondary" id="export" disabled>Measurements and log (CSV + JSON)</button></div>
+        <div class="note">The smaller download gives foram_data.csv and processing_log.json. The ZIP holds foram_data.csv, foram_summary.csv, a 16-bit label mask, specimen crops and masks with a manifest, three figures and processing_log.json.</div>
       </div>
     </div>
     <div>
@@ -1674,7 +1674,7 @@ const SELECTED = [255, 215, 0];
 const DEFAULT_CLASSES = ["planktic", "benthic", "fragment", "other"];
 const CLASS_COLORS = [[0, 190, 170], [240, 130, 40], [90, 140, 255], [220, 90, 200], [150, 200, 60], [230, 70, 70], [150, 110, 230], [170, 120, 70], [60, 200, 230], [240, 200, 60]];
 const UNTAGGED_COLOR = [160, 160, 160], ADD_PAINT = [0, 200, 83], CUT_PAINT = [255, 23, 68];
-const APP_VERSION = "browser test build, stage 2", ORT_VERSION = "1.31.1", LOG_FORMAT = 1;
+const APP_VERSION = "browser test build, stage 3", ORT_VERSION = "1.31.1", LOG_FORMAT = 1;
 const CLICK_TOLERANCE = 0.008, ZOOM_MIN_WINDOW_PX = 80, LARGE_SPECIMEN_RATIO = 10, EDGE_MARGIN_PX = 2;
 const TABLE_COLUMNS = [["area_mm2", "Area", "area"], ["perimeter_mm", "Perimeter", "length"], ["major_diameter_mm", "Major axis", "length"],
   ["minor_diameter_mm", "Minor axis", "length"], ["max_feret_diameter_mm", "Max Feret", "length"], ["min_feret_diameter_mm", "Min Feret", "length"],
@@ -2292,11 +2292,15 @@ function download(bytes, name, type) {
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([bytes], { type })); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
-function exportCSV() {
-  const { ppm, safe, data } = exportSetup(), csv = toCSV(data, csvColumns());
+// The measurements and the processing log, without the heavier ZIP.
+async function exportCSV() {
+  const { ppm, meta, safe, data } = exportSetup(), csv = toCSV(data, csvColumns());
+  const log = await processingLog(ppm, meta, data.length, false);
   download(csv, `SEF_${safe}_foram_data.csv`, "text/csv");
-  say(`Saved SEF_${safe}_foram_data.csv: ${plural(S.specimens.length, "specimen")}, ${(ppm * 1e-6).toFixed(4)} px per µm.`);
-  return csv;
+  await new Promise((r) => setTimeout(r, 400)); // two downloads in a row: Chrome may ask once to allow them
+  download(log, `SEF_${safe}_processing_log.json`, "application/json");
+  say(`Saved SEF_${safe}_foram_data.csv and SEF_${safe}_processing_log.json: ${plural(S.specimens.length, "specimen")}, ${(ppm * 1e-6).toFixed(4)} px per µm. If only the CSV arrived, allow this site to download multiple files (the browser asks in the address bar).`);
+  return { csv, log };
 }
 
 async function fileHash(file) {
@@ -2307,7 +2311,7 @@ function reviewCounts() { // as the desktop app's review_counts: masks are compa
   const kept = S.specimens.filter((s) => S.initial.has(s.mask)).length;
   return { masks_after_segmentation: S.initial.size, kept_from_segmentation: kept, added_by_hand: S.specimens.length - kept, removed: S.initial.size - kept, exported: S.specimens.length };
 }
-async function processingLog(ppm, meta, n) {
+async function processingLog(ppm, meta, n, cropsAndMasks = true) {
   const review = { ...reviewCounts(), size_filters: S.sizeFilters, mask_edits: { ...S.edits } };
   if (anyTagged()) {
     const tags = S.specimens.map((s) => s.tag || null), counts = {};
@@ -2326,7 +2330,7 @@ async function processingLog(ppm, meta, n) {
     software: { segmenteveryforam: APP_VERSION, onnxruntime_web: ORT_VERSION, browser: navigator.userAgent }, interface: "browser",
     image: { file: S.image.name, width: S.image.width, height: S.image.height, sha256: S.imageFile ? await fileHash(S.imageFile) : null },
     models: Object.keys(models).length ? models : null, segmentation: S.segmentation, review, calibration: calibrationLog,
-    sample: meta, export: { crops_and_masks: true, specimens: n } };
+    sample: meta, export: { crops_and_masks: cropsAndMasks, specimens: n } };
   for (const k of Object.keys(log)) if (log[k] === null) delete log[k];
   return JSON.stringify(log, null, 2) + "\n";
 }
