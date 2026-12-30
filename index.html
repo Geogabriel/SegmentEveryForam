@@ -1,0 +1,2467 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<script src="coi-serviceworker.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SegmentEveryForam in the browser</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#2a2f3a; --text:#e6e8ec; --muted:#9aa3b2; --accent:#3cc8a5; --warn:#ffcf66; --err:#ff8a80; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width:1280px; margin:0 auto; padding:24px 20px 60px; }
+  h1 { font-size:22px; margin:0 0 2px; } h2 { font-size:15px; margin:0 0 10px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
+  p.lead { color:var(--muted); margin:0 0 18px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:14px; }
+  .setup { display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:14px; }
+  label.file { display:block; border:1px dashed var(--line); border-radius:10px; padding:10px 12px; cursor:pointer; }
+  label.file span { display:block; font-weight:600; } label.file small { color:var(--muted); display:block; }
+  label.file.ready { border-style:solid; border-color:var(--accent); }
+  input[type=file] { display:none; }
+  .row { display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; margin-top:10px; }
+  button { background:var(--accent); color:#07251e; border:0; border-radius:8px; padding:8px 16px; font-weight:700; cursor:pointer; font-size:14px; }
+  button:disabled { opacity:.4; cursor:default; }
+  button.secondary { background:transparent; color:var(--text); border:1px solid var(--line); font-weight:600; }
+  #status { margin:12px 0 0; min-height:1.5em; } #status.error { color:var(--err); }
+  .grid { display:grid; grid-template-columns:300px minmax(0, 1fr); gap:14px; align-items:start; }
+  .grid > div { min-width:0; }
+  @media (max-width:900px) { .grid { grid-template-columns:1fr; } }
+  .tools label { display:block; padding:3px 0; }
+  .field { display:block; margin:8px 0; } .field span { display:block; color:var(--muted); font-size:13px; }
+  .field input { width:100%; background:#0c0e12; color:var(--text); border:1px solid var(--line); border-radius:7px; padding:6px 8px; font:inherit; }
+  .note { color:var(--muted); font-size:13px; } .warn { color:var(--warn); font-size:13px; }
+  #viewer { background:#000; border-radius:10px; overflow:hidden; display:flex; justify-content:center; } #view { display:block; cursor:default; }
+  #view.precise { cursor:crosshair; }
+  .table-wrap { overflow:auto; max-height:420px; }
+  table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums; font-size:13px; }
+  th, td { text-align:right; padding:4px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--muted); font-weight:600; position:sticky; top:0; background:var(--panel); }
+  tr.sel td { background:#3a3320; } tbody tr { cursor:pointer; }
+  .sub { border-top:1px solid var(--line); margin-top:10px; padding-top:8px; }
+  .classes label { display:inline-flex; align-items:center; gap:6px; margin:3px 12px 3px 0; }
+  .swatch { display:inline-block; width:11px; height:11px; border-radius:3px; margin-right:4px; vertical-align:-1px; }
+  input#new-class { background:#0c0e12; color:var(--text); border:1px solid var(--line); border-radius:7px; padding:6px 8px; font:inherit; }
+  #view.paint { cursor:none; }
+  .analysis { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1.15fr); gap:14px; align-items:start; }
+  @media (max-width:1100px) { .analysis { grid-template-columns:1fr; } }
+  #histogram { width:100%; border-radius:8px; background:#fff; display:block; }
+  label.pick { color:var(--muted); font-size:13px; }
+  select { background:#0c0e12; color:var(--text); border:1px solid var(--line); border-radius:7px; padding:5px 8px; font:inherit; margin-left:6px; }
+  #summary td:first-child, #summary th:first-child { text-align:left; }
+  details summary { cursor:pointer; color:var(--text); font-weight:600; font-size:14px; }
+  .compare span:first-child { font-size:13px; font-weight:600; } .compare input { flex:1; min-width:120px; accent-color:var(--accent); }
+  div.file { display:block; border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  div.file span { display:block; font-weight:600; } div.file small { color:var(--muted); display:block; } div.file.ready { border-color:var(--accent); }
+  .hidden { display:none; } #count { color:var(--muted); font-weight:600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>SegmentEveryForam in the browser</h1>
+  <p class="lead">Finds and measures every foraminifer in a microscope image, on this computer. Nothing is uploaded: the models run in this browser. Test build (stage 3).</p>
+
+  <div class="setup">
+    <div class="card">
+      <h2>1. Models</h2>
+      <div class="file" id="models-state"><span>SEF models (U-Net and SAM 2.1 Tiny)</span><small id="models-note">Checking this browser for the models…</small></div>
+      <div class="row">
+        <label><input type="radio" name="ep" value="webgpu" checked> Graphics card (WebGPU)</label>
+        <label><input type="radio" name="ep" value="wasm"> Processor only (slower)</label>
+      </div>
+      <details class="sub"><summary>Use model files from this computer instead</summary>
+        <label class="file" id="l-models" style="margin-top:8px"><span>Choose the three model files</span><small>unet.onnx, sam_encoder.onnx and sam_decoder.onnx, picked together</small><input type="file" id="f-models" accept=".onnx" multiple></label>
+      </details>
+    </div>
+    <div class="card">
+      <h2>2. Image</h2>
+      <label class="file" id="l-image"><span>Choose a microscope image</span><small id="image-note">PNG or JPEG, or drop it anywhere on the page</small><input type="file" id="f-image" accept="image/png,image/jpeg"></label>
+      <div class="row"><button id="detect" disabled>Detect specimens</button><span id="count"></span></div>
+    </div>
+  </div>
+  <div id="status" class="card">Choose a microscope image to begin.</div>
+
+  <div class="grid hidden" id="workspace">
+    <div>
+      <div class="card tools">
+        <h2>Review</h2>
+        <label><input type="radio" name="tool" value="inspect" checked> Inspect a specimen</label>
+        <label><input type="radio" name="tool" value="zoom"> Zoom in where you click</label>
+        <label><input type="radio" name="tool" value="remove"> Remove a mask</label>
+        <label><input type="radio" name="tool" value="add"> Add a missed specimen (click it)</label>
+        <label><input type="radio" name="tool" value="box"> Add a specimen with a box</label>
+        <label><input type="radio" name="tool" value="merge"> Merge two masks</label>
+        <label><input type="radio" name="tool" value="split"> Split touching specimens</label>
+        <label><input type="radio" name="tool" value="fix"> Fix a mask (brush and eraser)</label>
+        <label><input type="radio" name="tool" value="tag"> Tag specimens with a class</label>
+        <label><input type="radio" name="tool" value="scale"> Mark scale-bar endpoints</label>
+        <div id="fix-panel" class="sub hidden">
+          <div class="note">Paint on the zoomed mask: green adds to it, red cuts it away. Pieces left by a cut become specimens of their own.</div>
+          <div class="row" style="margin-top:6px"><label><input type="radio" name="paint" value="add" checked> <span class="swatch" style="background:#00c853"></span>Add</label><label><input type="radio" name="paint" value="cut"> <span class="swatch" style="background:#ff1744"></span>Cut</label>
+            <label>Brush <input type="range" id="brush" min="1" max="40" value="6" style="width:90px; vertical-align:middle"> <span id="brush-px">6</span> px</label></div>
+          <div class="row"><button id="fix-apply">Apply fix</button><button class="secondary" id="fix-clear">Clear strokes</button><button class="secondary" id="fix-cancel">Cancel</button></div>
+        </div>
+        <div id="tag-panel" class="sub hidden">
+          <div class="note">Click masks to tag them with the class chosen here. Click a tagged mask again with the same class to untag it.</div>
+          <div id="classes" class="classes"></div>
+          <div class="row" style="margin-top:4px"><input id="new-class" placeholder="New class, e.g. Globigerinoides ruber" style="flex:1; min-width:0"><button class="secondary" id="add-class">Add class</button></div>
+          <div class="note" id="tag-counts"></div>
+        </div>
+        <div class="row"><button class="secondary" id="zoom-out">Zoom out</button><button class="secondary" id="whole">Whole image</button><button class="secondary" id="undo">Undo</button></div>
+        <label class="field"><span>Remove by number (for example 3, 5-7)</span><input id="numbers"></label>
+        <div class="row" style="margin-top:0"><button class="secondary" id="remove-numbers">Remove these</button><button class="secondary" id="remove-edge">Remove edge specimens</button></div>
+        <label class="field"><span>Minimum size (µm, equivalent diameter)</span><input id="min-size" inputmode="decimal"></label>
+        <div class="row" style="margin-top:0"><button class="secondary" id="remove-small">Remove smaller specimens</button></div>
+        <details class="sub"><summary>Filter by measurement</summary>
+          <div class="note">Specimens outside the range are outlined in red before removal.</div>
+          <label class="field"><span>Measurement</span><select id="filter-choice" style="width:100%; margin:0"><option value="">Choose…</option>
+            <option value="area_mm2">Area</option><option value="perimeter_mm">Perimeter</option><option value="major_diameter_mm">Major axis</option>
+            <option value="minor_diameter_mm">Minor axis</option><option value="max_feret_diameter_mm">Max Feret</option><option value="min_feret_diameter_mm">Min Feret</option>
+            <option value="equivalent_diameter_mm">Eq. diameter</option><option value="aspect_ratio">Aspect ratio</option><option value="circularity">Circularity</option>
+            <option value="roundness">Roundness</option></select></label>
+          <div class="row" style="margin:0"><label class="field" style="flex:1; margin:0"><span>From</span><input id="filter-low" inputmode="decimal"></label><label class="field" style="flex:1; margin:0"><span>To</span><input id="filter-high" inputmode="decimal"></label></div>
+          <div class="row"><button class="secondary" id="filter-apply">Remove specimens outside the range</button></div>
+        </details>
+      </div>
+      <div class="card">
+        <h2>Scale</h2>
+        <div class="note" id="scale-info"></div>
+        <label class="field"><span>Printed scale-bar length (µm)</span><input id="scale-um" inputmode="decimal"></label>
+        <label class="field"><span>Or a known calibration (pixels per µm)</span><input id="known" inputmode="decimal"></label>
+        <div class="warn" id="scale-warn"></div>
+      </div>
+      <div class="card">
+        <h2>Export</h2>
+        <label class="field"><span>Sample ID</span><input id="sample"></label>
+        <label class="field"><span>Species</span><input id="species"></label>
+        <label class="field"><span>Depth (CCSF)</span><input id="depth" inputmode="decimal"></label>
+        <label class="field"><span>Age (Ma)</span><input id="age" inputmode="decimal"></label>
+        <div class="row"><button id="export-zip" disabled>Download everything (ZIP)</button><button class="secondary" id="export" disabled>Measurements only (CSV)</button></div>
+        <div class="note">The ZIP holds foram_data.csv, foram_summary.csv, a 16-bit label mask, specimen crops and masks with a manifest, three figures and processing_log.json.</div>
+      </div>
+    </div>
+    <div>
+      <div class="card" style="padding:8px"><div id="viewer"><canvas id="view"></canvas></div>
+        <div class="row compare" style="margin:8px 4px 2px"><span>Compare with original</span><input type="range" id="compare" min="0" max="100" value="0" step="0.5"><span class="note">drag right: original photo on the left, masks on the right</span></div></div>
+      <div class="card"><h2>Measurements</h2><div class="note" id="table-note"></div><div class="table-wrap"><table id="table"></table></div></div>
+      <div class="card">
+        <h2 id="summary-title">Summary</h2>
+        <div class="row" style="margin:0 0 10px">
+          <label class="pick">Summary for <select id="summary-group"><option>All specimens</option></select></label>
+          <label class="pick">Size distribution <select id="hist-choice">
+            <option value="max_feret_diameter_mm">Max Feret diameter</option><option value="major_diameter_mm">Major axis (ellipse)</option>
+            <option value="min_feret_diameter_mm">Min Feret diameter (sieve check)</option><option value="equivalent_diameter_mm">Equivalent diameter</option></select></label>
+        </div>
+        <div class="analysis"><div class="table-wrap"><table id="summary"></table></div><img id="histogram" alt="Size distribution"></div>
+      </div>
+    </div>
+  </div>
+</main>
+<script type="text/plain" id="worker-src">
+/* ---- sef_core.mjs ---- */
+// SEF detection in JavaScript, following segmenteveryforam.predict_with_box_prompts.
+// Pure functions: the caller passes ONNX Runtime's `ort` and the three sessions.
+
+const TILE = 256, HALF = 128;
+
+function hanning(n) {
+  const h = new Float64Array(n);
+  for (let i = 0; i < n; i++) h[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (n - 1));
+  return h;
+}
+
+// Every tile predict_image sends to the U-Net, in the same order, with its blending weight.
+function unetTiles(height, width) {
+  const padRows = TILE - (height % TILE), padCols = TILE - (width % TILE);
+  const r = (height + padRows) / TILE, c = (width + padCols) / TILE;
+  const tiles = [];
+  for (const [offset, count] of [[0, c + 1], [HALF, c]]) {
+    for (let i = 0; i < count; i++)
+      for (let j = 1; j < 2 * r - 2; j++) tiles.push({ y: j * HALF, x: i * TILE + offset, w: "full" });
+    for (const [y, w] of [[0, "up"], [(2 * r - 2) * HALF, "down"]])
+      for (let i = 0; i < count; i++) tiles.push({ y, x: i * TILE + offset, w });
+  }
+  return { tiles, paddedHeight: r * TILE, paddedWidth: c * TILE + 2 * HALF };
+}
+
+function weights() {
+  const h = hanning(TILE), full = new Float64Array(TILE * TILE), up = new Float64Array(TILE * TILE), down = new Float64Array(TILE * TILE);
+  for (let i = 0; i < TILE; i++)
+    for (let j = 0; j < TILE; j++) {
+      const w = h[i] * h[j];
+      full[i * TILE + j] = w;
+      up[i * TILE + j] = i < HALF ? h[j] : w;
+      down[i * TILE + j] = i >= HALF ? h[j] : w;
+    }
+  return { full, up, down };
+}
+
+// U-Net probability of the "specimen interior" class (channel 1), H x W, as predict_image blends it.
+// rgb: Uint8ClampedArray or Uint8Array, H*W*3 (RGB, row-major).
+async function unetInterior(ort, session, rgb, height, width, { batch = 8, progress } = {}) {
+  const { tiles, paddedHeight: PH, paddedWidth: PW } = unetTiles(height, width);
+  const W = weights(), acc = new Float64Array(PH * PW), accEdge = new Float64Array(PH * PW);
+  const inputName = session.inputNames[0];
+  for (let start = 0; start < tiles.length; start += batch) {
+    const chunk = tiles.slice(start, start + batch);
+    const data = new Float32Array(chunk.length * TILE * TILE * 3);
+    chunk.forEach((t, b) => {
+      for (let i = 0; i < TILE; i++) {
+        const y = t.y + i; // padded row; image rows are 0..height-1
+        for (let j = 0; j < TILE; j++) {
+          const x = t.x + j - HALF; // padded column minus the left half-tile of zeros
+          if (y < height && x >= 0 && x < width) {
+            const s = (y * width + x) * 3, d = ((b * TILE + i) * TILE + j) * 3;
+            data[d] = rgb[s] / 255; data[d + 1] = rgb[s + 1] / 255; data[d + 2] = rgb[s + 2] / 255;
+          }
+        }
+      }
+    });
+    const out = await session.run({ [inputName]: new ort.Tensor("float32", data, [chunk.length, TILE, TILE, 3]) });
+    const logits = out[session.outputNames[0]].data;
+    chunk.forEach((t, b) => {
+      const w = W[t.w];
+      for (let i = 0; i < TILE; i++)
+        for (let j = 0; j < TILE; j++) {
+          const p = ((b * TILE + i) * TILE + j) * 3;
+          const a = logits[p], c1 = logits[p + 1], c2 = logits[p + 2], m = Math.max(a, c1, c2);
+          const e0 = Math.exp(a - m), e1 = Math.exp(c1 - m), e2 = Math.exp(c2 - m);
+          acc[(t.y + i) * PW + t.x + j] += (e1 / (e0 + e1 + e2)) * w[i * TILE + j];
+          accEdge[(t.y + i) * PW + t.x + j] += (e2 / (e0 + e1 + e2)) * w[i * TILE + j];
+        }
+    });
+    if (progress) await progress(Math.min(start + batch, tiles.length), tiles.length);
+  }
+  // prob: the interior class (detection uses it); edge: the boundary class, for the segmentation-steps figure.
+  const prob = new Float32Array(height * width), edge = new Float32Array(height * width);
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) { prob[y * width + x] = acc[y * PW + x + HALF]; edge[y * width + x] = accEdge[y * PW + x + HALF]; }
+  return { prob, edge, tiles: tiles.length };
+}
+
+// 4-connected components of mask, labelled in raster order like skimage.measure.label.
+function components(mask, height, width) {
+  const labels = new Int32Array(height * width), regions = [], stack = new Int32Array(height * width);
+  let next = 0;
+  for (let start = 0; start < mask.length; start++) {
+    if (!mask[start] || labels[start]) continue;
+    next++;
+    let top = 0, area = 0, y0 = height, x0 = width, y1 = -1, x1 = -1;
+    stack[top++] = start; labels[start] = next;
+    while (top) {
+      const p = stack[--top], y = (p / width) | 0, x = p - y * width;
+      area++;
+      if (y < y0) y0 = y; if (y > y1) y1 = y; if (x < x0) x0 = x; if (x > x1) x1 = x;
+      const nb = [x > 0 ? p - 1 : -1, x < width - 1 ? p + 1 : -1, y > 0 ? p - width : -1, y < height - 1 ? p + width : -1];
+      for (const q of nb) if (q >= 0 && mask[q] && !labels[q]) { labels[q] = next; stack[top++] = q; }
+    }
+    regions.push({ label: next, area, bbox: [y0, x0, y1 + 1, x1 + 1] }); // skimage bbox: min_row, min_col, max_row+1, max_col+1
+  }
+  return { labels, regions };
+}
+
+// Prompt boxes [x0, y0, x1, y1] as predict_with_box_prompts makes them.
+function promptBoxes(prob, height, width, { minGrainArea = 50, padding = 4 } = {}) {
+  const mask = new Uint8Array(prob.length);
+  for (let i = 0; i < prob.length; i++) mask[i] = prob[i] >= 0.5 ? 1 : 0;
+  return components(mask, height, width).regions
+    .filter((r) => r.area >= minGrainArea)
+    .map(({ bbox: [y0, x0, y1, x1] }) => [Math.max(0, x0 - padding), Math.max(0, y0 - padding),
+      Math.min(width - 1, x1 - 1 + padding), Math.min(height - 1, y1 - 1 + padding)]);
+}
+
+// Antialiased bilinear resize along one axis (PyTorch's interpolate(antialias=True), as PIL does it).
+function resizeWeights(inSize, outSize) {
+  const scale = inSize / outSize, support = scale >= 1 ? scale : 1, invscale = scale >= 1 ? 1 / scale : 1;
+  const taps = [];
+  for (let i = 0; i < outSize; i++) {
+    const center = scale * (i + 0.5);
+    const xmin = Math.max(Math.trunc(center - support + 0.5), 0), xmax = Math.min(Math.trunc(center + support + 0.5), inSize);
+    const w = [];
+    let total = 0;
+    for (let j = xmin; j < xmax; j++) {
+      const v = Math.max(0, 1 - Math.abs((j - center + 0.5) * invscale));
+      w.push(v); total += v;
+    }
+    taps.push({ start: xmin, w: w.map((v) => (total ? v / total : 0)) });
+  }
+  return taps;
+}
+
+// SAM 2's input: the image resized to 1024 x 1024 (antialiased bilinear) and normalized, 1x3x1024x1024.
+function samInput(rgb, height, width, size = 1024) {
+  const mean = [0.485, 0.456, 0.406], std = [0.229, 0.224, 0.225];
+  const tx = resizeWeights(width, size), ty = resizeWeights(height, size);
+  const out = new Float32Array(3 * size * size), row = new Float32Array(width);
+  const horiz = new Float32Array(height * size);
+  for (let ch = 0; ch < 3; ch++) {
+    for (let y = 0; y < height; y++) { // horizontal pass, as PyTorch does first
+      for (let x = 0; x < width; x++) row[x] = rgb[(y * width + x) * 3 + ch] / 255;
+      for (let i = 0; i < size; i++) {
+        const { start, w } = tx[i]; let v = 0;
+        for (let k = 0; k < w.length; k++) v += w[k] * row[start + k];
+        horiz[y * size + i] = v;
+      }
+    }
+    for (let i = 0; i < size; i++) { // vertical pass
+      const { start, w } = ty[i];
+      for (let x = 0; x < size; x++) {
+        let v = 0;
+        for (let k = 0; k < w.length; k++) v += w[k] * horiz[(start + k) * size + x];
+        out[ch * size * size + i * size + x] = (v - mean[ch]) / std[ch];
+      }
+    }
+  }
+  return out;
+}
+
+// Bilinear (align_corners=False) source index and weight for each output pixel, as F.interpolate.
+function upsampleTaps(inSize, outSize) {
+  const scale = inSize / outSize, i0 = new Int32Array(outSize), i1 = new Int32Array(outSize), l1 = new Float32Array(outSize);
+  for (let o = 0; o < outSize; o++) {
+    let real = scale * (o + 0.5) - 0.5;
+    if (real < 0) real = 0;
+    const a = Math.floor(real);
+    i0[o] = a; i1[o] = a < inSize - 1 ? a + 1 : a; l1[o] = real - a;
+  }
+  return { i0, i1, l1 };
+}
+
+// The low-res logits (256 x 256) upsampled to the image and thresholded at 0, as a crop around its pixels.
+function maskCrop(logits, offset, height, width, taps) {
+  const L = 256;
+  let ly0 = L, ly1 = -1, lx0 = L, lx1 = -1;
+  for (let i = 0; i < L; i++) for (let j = 0; j < L; j++)
+    if (logits[offset + i * L + j] > 0) { if (i < ly0) ly0 = i; if (i > ly1) ly1 = i; if (j < lx0) lx0 = j; if (j > lx1) lx1 = j; }
+  if (ly1 < 0) return null;
+  const { ty, tx } = taps; // output rows/cols whose source cells touch the positive cells
+  let y0 = height, y1 = -1, x0 = width, x1 = -1;
+  for (let y = 0; y < height; y++) if (ty.i1[y] >= ly0 && ty.i0[y] <= ly1) { if (y < y0) y0 = y; y1 = y; }
+  for (let x = 0; x < width; x++) if (tx.i1[x] >= lx0 && tx.i0[x] <= lx1) { if (x < x0) x0 = x; x1 = x; }
+  const h = y1 - y0 + 1, w = x1 - x0 + 1, data = new Uint8Array(h * w);
+  let area = 0, my0 = h, my1 = -1, mx0 = w, mx1 = -1;
+  for (let y = 0; y < h; y++) {
+    const Y = y + y0, a = ty.i0[Y], b = ty.i1[Y], ly = ty.l1[Y];
+    for (let x = 0; x < w; x++) {
+      const X = x + x0, c = tx.i0[X], d = tx.i1[X], lx = tx.l1[X];
+      const top = logits[offset + a * L + c] * (1 - lx) + logits[offset + a * L + d] * lx;
+      const bot = logits[offset + b * L + c] * (1 - lx) + logits[offset + b * L + d] * lx;
+      if (top * (1 - ly) + bot * ly > 0) {
+        data[y * w + x] = 1; area++;
+        if (y < my0) my0 = y; if (y > my1) my1 = y; if (x < mx0) mx0 = x; if (x > mx1) mx1 = x;
+      }
+    }
+  }
+  if (!area) return null;
+  const ch = my1 - my0 + 1, cw = mx1 - mx0 + 1, crop = new Uint8Array(ch * cw); // trim to the mask's own pixels
+  for (let y = 0; y < ch; y++) crop.set(data.subarray((y + my0) * w + mx0, (y + my0) * w + mx0 + cw), y * cw);
+  return { y: y0 + my0, x: x0 + mx0, h: ch, w: cw, data: crop, area };
+}
+
+function overlap(a, b) {
+  const y0 = Math.max(a.y, b.y), y1 = Math.min(a.y + a.h, b.y + b.h), x0 = Math.max(a.x, b.x), x1 = Math.min(a.x + a.w, b.x + b.w);
+  let n = 0;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++)
+    if (a.data[(y - a.y) * a.w + x - a.x] && b.data[(y - b.y) * b.w + x - b.x]) n++;
+  return n;
+}
+
+function largestComponent(m) {
+  const { labels, regions } = components(m.data, m.h, m.w);
+  if (regions.length <= 1) return m;
+  const best = regions.reduce((p, q) => (q.area > p.area ? q : p));
+  const [y0, x0, y1, x1] = best.bbox, h = y1 - y0, w = x1 - x0, data = new Uint8Array(h * w);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) data[y * w + x] = labels[(y + y0) * m.w + x + x0] === best.label ? 1 : 0;
+  return { y: m.y + y0, x: m.x + x0, h, w, data, area: best.area };
+}
+
+// SAM on each box, then SEF's rules: best of 3 masks, oversized and small masks dropped,
+// duplicates (IoU >= 0.7) removed keeping the higher score, largest connected part kept.
+async function samMasks(ort, encoder, decoder, rgb, height, width, boxes,
+  { minArea = 400, duplicateIou = 0.7, maxMaskToBox = 25, progress } = {}) {
+  const t0 = performance.now();
+  const feats = await encoder.run({ image: new ort.Tensor("float32", samInput(rgb, height, width), [1, 3, 1024, 1024]) });
+  const tEncode = performance.now() - t0;
+  const taps = { ty: upsampleTaps(256, height), tx: upsampleTaps(256, width) };
+  const sx = 1024 / width, sy = 1024 / height, labels = new ort.Tensor("int32", new Int32Array([2, 3]), [1, 2]);
+  const proposals = [];
+  let oversized = 0;
+  const t1 = performance.now();
+  for (let k = 0; k < boxes.length; k++) {
+    const [x0, y0, x1, y1] = boxes[k];
+    const out = await decoder.run({
+      image_embed: feats.image_embed, high_res_0: feats.high_res_0, high_res_1: feats.high_res_1,
+      point_coords: new ort.Tensor("float32", new Float32Array([x0 * sx, y0 * sy, x1 * sx, y1 * sy]), [1, 2, 2]),
+      point_labels: labels,
+    });
+    const scores = out.scores.data;
+    let best = 0;
+    for (let i = 1; i < 3; i++) if (scores[i] > scores[best]) best = i;
+    const m = maskCrop(out.masks.data, best * 256 * 256, height, width, taps);
+    if (progress) await progress(k + 1, boxes.length);
+    if (!m) continue;
+    if (m.area > maxMaskToBox * (x1 - x0 + 1) * (y1 - y0 + 1)) { oversized++; continue; }
+    if (m.area >= minArea) proposals.push({ score: scores[best], box: boxes[k], mask: m });
+  }
+  const tDecode = performance.now() - t1;
+  const kept = [];
+  for (const p of proposals.sort((a, b) => b.score - a.score)) {
+    const dup = kept.some((q) => { const i = overlap(p.mask, q.mask); return i / (p.mask.area + q.mask.area - i) >= duplicateIou; });
+    if (!dup) kept.push(p);
+  }
+  const specimens = kept.map((p) => ({ score: p.score, box: p.box, mask: largestComponent(p.mask) }));
+  return { specimens, oversized, proposals: proposals.length, feats, ms: { samEncode: tEncode, samDecode: tDecode } };
+}
+
+// A label image (0 = background, n = specimen n), for comparing with SEF's own export.
+function labelImage(specimens, height, width) {
+  const out = new Uint16Array(height * width);
+  specimens.forEach(({ mask: m }, n) => {
+    for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) if (m.data[y * m.w + x]) out[(y + m.y) * width + x + m.x] = n + 1;
+  });
+  return out;
+}
+
+// SAM's mask for one box drawn by the user (best of the three masks), largest part kept.
+async function boxMask(ort, decoder, feats, height, width, box) {
+  const [x0, y0, x1, y1] = box, sx = 1024 / width, sy = 1024 / height;
+  const out = await decoder.run({
+    image_embed: feats.image_embed, high_res_0: feats.high_res_0, high_res_1: feats.high_res_1,
+    point_coords: new ort.Tensor("float32", new Float32Array([x0 * sx, y0 * sy, x1 * sx, y1 * sy]), [1, 2, 2]),
+    point_labels: new ort.Tensor("int32", new Int32Array([2, 3]), [1, 2]),
+  });
+  const scores = out.scores.data;
+  let best = 0;
+  for (let i = 1; i < 3; i++) if (scores[i] > scores[best]) best = i;
+  const m = maskCrop(out.masks.data, best * 256 * 256, height, width, { ty: upsampleTaps(256, height), tx: upsampleTaps(256, width) });
+  return m ? { score: scores[best], mask: largestComponent(m) } : null;
+}
+
+// SAM's mask for one clicked point (one_point_prompt): of the three masks, those covering at most half
+// the image; the best scoring one, its largest part kept. SAM pads a point prompt as it does in Python.
+async function pointMask(ort, decoder, feats, height, width, x, y) {
+  const out = await decoder.run({
+    image_embed: feats.image_embed, high_res_0: feats.high_res_0, high_res_1: feats.high_res_1,
+    point_coords: new ort.Tensor("float32", new Float32Array([x * (1024 / width), y * (1024 / height)]), [1, 1, 2]),
+    point_labels: new ort.Tensor("int32", new Int32Array([1]), [1, 1]),
+  });
+  const scores = out.scores.data, taps = { ty: upsampleTaps(256, height), tx: upsampleTaps(256, width) };
+  let best = null;
+  for (let i = 0; i < 3; i++) {
+    const m = maskCrop(out.masks.data, i * 256 * 256, height, width, taps);
+    if (m && m.area <= 0.5 * height * width && (!best || scores[i] > best.score)) best = { score: scores[i], mask: m };
+  }
+  return best ? { score: best.score, mask: largestComponent(best.mask) } : null;
+}
+
+// Masks lying inside a larger mask, and piles (remove_nested_polygons): a mask with at least 95 % of its
+// area inside a larger one is nested in the smallest such mask. Nested masks covering under half of their
+// container are dropped; a container holding 3 or more masks and over 10 times the median area is a pile
+// of touching specimens, so it is dropped and the specimens inside kept. Returns {kept, removed, groups}.
+function removeNested(specimens, { insideFraction = 0.95, maxCover = 0.5, minGroup = 3, groupRatio = 10 } = {}) {
+  const area = specimens.map((s) => s.mask.area), nested = new Map();
+  specimens.forEach((s, i) => {
+    if (!(area[i] > 0)) return;
+    let container = -1;
+    specimens.forEach((o, j) => {
+      if (j === i || !(area[j] > area[i])) return;
+      const a = s.mask, b = o.mask;
+      if (a.x >= b.x + b.w || b.x >= a.x + a.w || a.y >= b.y + b.h || b.y >= a.y + a.h) return;
+      if (overlap(a, b) >= insideFraction * area[i] && (container < 0 || area[j] < area[container])) container = j;
+    });
+    if (container >= 0) { if (!nested.has(container)) nested.set(container, []); nested.get(container).push(i); }
+  });
+  const sorted = area.slice().sort((p, q) => p - q), n = sorted.length;
+  const median = n ? (n % 2 ? sorted[(n - 1) / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2) : 0;
+  const removed = new Set();
+  let groups = 0;
+  for (const [c, members] of nested) {
+    if (members.length >= minGroup && area[c] > groupRatio * median) { removed.add(c); groups++; }
+    else if (members.reduce((t, k) => t + area[k], 0) < maxCover * area[c]) members.forEach((k) => removed.add(k));
+  }
+  return { kept: specimens.filter((_, i) => !removed.has(i)), removed: [...removed].sort((p, q) => p - q), groups };
+}
+
+/* ---- sef_worker.mjs ---- */
+// The models run here, in a background worker, so the page stays responsive while they work (stage 3).
+// The page sends the model files once, then asks for a detection, a box prompt or a point prompt; the
+// image encoding from the last detection stays here for the box and point tools. Uses sef_core.
+
+let ort = null, ep = null, sessions = {}, feats = null;
+const models = {}; // role -> bytes, kept so that a change of device needs no new download
+
+const handlers = {
+  async init({ ortUrl, wasmPaths, threads }) {
+    ort = await import(ortUrl);
+    ort.env.wasm.wasmPaths = wasmPaths;
+    ort.env.wasm.numThreads = self.crossOriginIsolated ? threads : 1; // threads need a cross-origin-isolated page
+    return { threads: ort.env.wasm.numThreads, isolated: self.crossOriginIsolated, webgpu: !!self.navigator.gpu };
+  },
+  async models({ files }) { // {unet, enc, dec}: ArrayBuffers
+    for (const [role, bytes] of Object.entries(files)) { models[role] = new Uint8Array(bytes); delete sessions[role]; }
+    feats = null;
+    return { roles: Object.keys(models) };
+  },
+  async load({ device }, progress) {
+    if (device !== ep) { sessions = {}; feats = null; ep = device; }
+    for (const role of ["unet", "enc", "dec"]) {
+      if (sessions[role]) continue;
+      if (!models[role]) throw new Error("The model files have not been loaded yet.");
+      progress(`Preparing the models: ${{ unet: "U-Net", enc: "SAM encoder", dec: "SAM decoder" }[role]}…`);
+      sessions[role] = await ort.InferenceSession.create(models[role], { executionProviders: [ep] });
+    }
+    return { device: ep };
+  },
+  async detect({ rgb, height, width }, progress) {
+    const t1 = performance.now();
+    const { prob, edge, tiles } = await unetInterior(ort, sessions.unet, rgb, height, width, { batch: 8, progress: (a, b) => progress(`Finding specimens (U-Net): tile ${a} of ${b}`) });
+    const boxes = promptBoxes(prob, height, width);
+    progress(`Outlining ${boxes.length} candidate${boxes.length === 1 ? "" : "s"} (SAM): encoding the image…`);
+    const sam = await samMasks(ort, sessions.enc, sessions.dec, rgb, height, width, boxes, { progress: (a, b) => { if (a % 3 === 0 || a === b) progress(`Outlining specimens (SAM): ${a} of ${b}`); } });
+    feats = sam.feats;
+    return { prob, edge, tiles, boxes, specimens: sam.specimens, oversized: sam.oversized, ms: sam.ms, seconds: (performance.now() - t1) / 1000 };
+  },
+  async box({ box, height, width }) {
+    if (!feats) throw new Error("Detect specimens first: adding uses the image encoding made then.");
+    return boxMask(ort, sessions.dec, feats, height, width, box);
+  },
+  async point({ x, y, height, width }) {
+    if (!feats) throw new Error("Detect specimens first: adding uses the image encoding made then.");
+    return pointMask(ort, sessions.dec, feats, height, width, x, y);
+  },
+  async forget() { feats = null; return {}; }, // a new image: the old encoding no longer applies
+};
+
+// Large typed arrays in a result are moved to the page, not copied.
+function transfers(value, out = new Set()) {
+  if (ArrayBuffer.isView(value)) out.add(value.buffer);
+  else if (Array.isArray(value)) value.forEach((v) => transfers(v, out));
+  else if (value && typeof value === "object") Object.values(value).forEach((v) => transfers(v, out));
+  return [...out];
+}
+self.onmessage = async (e) => {
+  const { id, type, args } = e.data;
+  try {
+    const result = await handlers[type](args || {}, (text) => self.postMessage({ id, progress: text }));
+    self.postMessage({ id, result }, transfers(result));
+  } catch (err) {
+    self.postMessage({ id, error: String((err && err.message) || err) });
+  }
+};
+
+</script>
+<script type="module">
+const ORT_URL = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.webgpu.min.mjs", ORT_WASM = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
+/* ---- sef_core.mjs ---- */
+// SEF detection in JavaScript, following segmenteveryforam.predict_with_box_prompts.
+// Pure functions: the caller passes ONNX Runtime's `ort` and the three sessions.
+
+const TILE = 256, HALF = 128;
+
+function hanning(n) {
+  const h = new Float64Array(n);
+  for (let i = 0; i < n; i++) h[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (n - 1));
+  return h;
+}
+
+// Every tile predict_image sends to the U-Net, in the same order, with its blending weight.
+function unetTiles(height, width) {
+  const padRows = TILE - (height % TILE), padCols = TILE - (width % TILE);
+  const r = (height + padRows) / TILE, c = (width + padCols) / TILE;
+  const tiles = [];
+  for (const [offset, count] of [[0, c + 1], [HALF, c]]) {
+    for (let i = 0; i < count; i++)
+      for (let j = 1; j < 2 * r - 2; j++) tiles.push({ y: j * HALF, x: i * TILE + offset, w: "full" });
+    for (const [y, w] of [[0, "up"], [(2 * r - 2) * HALF, "down"]])
+      for (let i = 0; i < count; i++) tiles.push({ y, x: i * TILE + offset, w });
+  }
+  return { tiles, paddedHeight: r * TILE, paddedWidth: c * TILE + 2 * HALF };
+}
+
+function weights() {
+  const h = hanning(TILE), full = new Float64Array(TILE * TILE), up = new Float64Array(TILE * TILE), down = new Float64Array(TILE * TILE);
+  for (let i = 0; i < TILE; i++)
+    for (let j = 0; j < TILE; j++) {
+      const w = h[i] * h[j];
+      full[i * TILE + j] = w;
+      up[i * TILE + j] = i < HALF ? h[j] : w;
+      down[i * TILE + j] = i >= HALF ? h[j] : w;
+    }
+  return { full, up, down };
+}
+
+// U-Net probability of the "specimen interior" class (channel 1), H x W, as predict_image blends it.
+// rgb: Uint8ClampedArray or Uint8Array, H*W*3 (RGB, row-major).
+async function unetInterior(ort, session, rgb, height, width, { batch = 8, progress } = {}) {
+  const { tiles, paddedHeight: PH, paddedWidth: PW } = unetTiles(height, width);
+  const W = weights(), acc = new Float64Array(PH * PW), accEdge = new Float64Array(PH * PW);
+  const inputName = session.inputNames[0];
+  for (let start = 0; start < tiles.length; start += batch) {
+    const chunk = tiles.slice(start, start + batch);
+    const data = new Float32Array(chunk.length * TILE * TILE * 3);
+    chunk.forEach((t, b) => {
+      for (let i = 0; i < TILE; i++) {
+        const y = t.y + i; // padded row; image rows are 0..height-1
+        for (let j = 0; j < TILE; j++) {
+          const x = t.x + j - HALF; // padded column minus the left half-tile of zeros
+          if (y < height && x >= 0 && x < width) {
+            const s = (y * width + x) * 3, d = ((b * TILE + i) * TILE + j) * 3;
+            data[d] = rgb[s] / 255; data[d + 1] = rgb[s + 1] / 255; data[d + 2] = rgb[s + 2] / 255;
+          }
+        }
+      }
+    });
+    const out = await session.run({ [inputName]: new ort.Tensor("float32", data, [chunk.length, TILE, TILE, 3]) });
+    const logits = out[session.outputNames[0]].data;
+    chunk.forEach((t, b) => {
+      const w = W[t.w];
+      for (let i = 0; i < TILE; i++)
+        for (let j = 0; j < TILE; j++) {
+          const p = ((b * TILE + i) * TILE + j) * 3;
+          const a = logits[p], c1 = logits[p + 1], c2 = logits[p + 2], m = Math.max(a, c1, c2);
+          const e0 = Math.exp(a - m), e1 = Math.exp(c1 - m), e2 = Math.exp(c2 - m);
+          acc[(t.y + i) * PW + t.x + j] += (e1 / (e0 + e1 + e2)) * w[i * TILE + j];
+          accEdge[(t.y + i) * PW + t.x + j] += (e2 / (e0 + e1 + e2)) * w[i * TILE + j];
+        }
+    });
+    if (progress) await progress(Math.min(start + batch, tiles.length), tiles.length);
+  }
+  // prob: the interior class (detection uses it); edge: the boundary class, for the segmentation-steps figure.
+  const prob = new Float32Array(height * width), edge = new Float32Array(height * width);
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) { prob[y * width + x] = acc[y * PW + x + HALF]; edge[y * width + x] = accEdge[y * PW + x + HALF]; }
+  return { prob, edge, tiles: tiles.length };
+}
+
+// 4-connected components of mask, labelled in raster order like skimage.measure.label.
+function components(mask, height, width) {
+  const labels = new Int32Array(height * width), regions = [], stack = new Int32Array(height * width);
+  let next = 0;
+  for (let start = 0; start < mask.length; start++) {
+    if (!mask[start] || labels[start]) continue;
+    next++;
+    let top = 0, area = 0, y0 = height, x0 = width, y1 = -1, x1 = -1;
+    stack[top++] = start; labels[start] = next;
+    while (top) {
+      const p = stack[--top], y = (p / width) | 0, x = p - y * width;
+      area++;
+      if (y < y0) y0 = y; if (y > y1) y1 = y; if (x < x0) x0 = x; if (x > x1) x1 = x;
+      const nb = [x > 0 ? p - 1 : -1, x < width - 1 ? p + 1 : -1, y > 0 ? p - width : -1, y < height - 1 ? p + width : -1];
+      for (const q of nb) if (q >= 0 && mask[q] && !labels[q]) { labels[q] = next; stack[top++] = q; }
+    }
+    regions.push({ label: next, area, bbox: [y0, x0, y1 + 1, x1 + 1] }); // skimage bbox: min_row, min_col, max_row+1, max_col+1
+  }
+  return { labels, regions };
+}
+
+// Prompt boxes [x0, y0, x1, y1] as predict_with_box_prompts makes them.
+function promptBoxes(prob, height, width, { minGrainArea = 50, padding = 4 } = {}) {
+  const mask = new Uint8Array(prob.length);
+  for (let i = 0; i < prob.length; i++) mask[i] = prob[i] >= 0.5 ? 1 : 0;
+  return components(mask, height, width).regions
+    .filter((r) => r.area >= minGrainArea)
+    .map(({ bbox: [y0, x0, y1, x1] }) => [Math.max(0, x0 - padding), Math.max(0, y0 - padding),
+      Math.min(width - 1, x1 - 1 + padding), Math.min(height - 1, y1 - 1 + padding)]);
+}
+
+// Antialiased bilinear resize along one axis (PyTorch's interpolate(antialias=True), as PIL does it).
+function resizeWeights(inSize, outSize) {
+  const scale = inSize / outSize, support = scale >= 1 ? scale : 1, invscale = scale >= 1 ? 1 / scale : 1;
+  const taps = [];
+  for (let i = 0; i < outSize; i++) {
+    const center = scale * (i + 0.5);
+    const xmin = Math.max(Math.trunc(center - support + 0.5), 0), xmax = Math.min(Math.trunc(center + support + 0.5), inSize);
+    const w = [];
+    let total = 0;
+    for (let j = xmin; j < xmax; j++) {
+      const v = Math.max(0, 1 - Math.abs((j - center + 0.5) * invscale));
+      w.push(v); total += v;
+    }
+    taps.push({ start: xmin, w: w.map((v) => (total ? v / total : 0)) });
+  }
+  return taps;
+}
+
+// SAM 2's input: the image resized to 1024 x 1024 (antialiased bilinear) and normalized, 1x3x1024x1024.
+function samInput(rgb, height, width, size = 1024) {
+  const mean = [0.485, 0.456, 0.406], std = [0.229, 0.224, 0.225];
+  const tx = resizeWeights(width, size), ty = resizeWeights(height, size);
+  const out = new Float32Array(3 * size * size), row = new Float32Array(width);
+  const horiz = new Float32Array(height * size);
+  for (let ch = 0; ch < 3; ch++) {
+    for (let y = 0; y < height; y++) { // horizontal pass, as PyTorch does first
+      for (let x = 0; x < width; x++) row[x] = rgb[(y * width + x) * 3 + ch] / 255;
+      for (let i = 0; i < size; i++) {
+        const { start, w } = tx[i]; let v = 0;
+        for (let k = 0; k < w.length; k++) v += w[k] * row[start + k];
+        horiz[y * size + i] = v;
+      }
+    }
+    for (let i = 0; i < size; i++) { // vertical pass
+      const { start, w } = ty[i];
+      for (let x = 0; x < size; x++) {
+        let v = 0;
+        for (let k = 0; k < w.length; k++) v += w[k] * horiz[(start + k) * size + x];
+        out[ch * size * size + i * size + x] = (v - mean[ch]) / std[ch];
+      }
+    }
+  }
+  return out;
+}
+
+// Bilinear (align_corners=False) source index and weight for each output pixel, as F.interpolate.
+function upsampleTaps(inSize, outSize) {
+  const scale = inSize / outSize, i0 = new Int32Array(outSize), i1 = new Int32Array(outSize), l1 = new Float32Array(outSize);
+  for (let o = 0; o < outSize; o++) {
+    let real = scale * (o + 0.5) - 0.5;
+    if (real < 0) real = 0;
+    const a = Math.floor(real);
+    i0[o] = a; i1[o] = a < inSize - 1 ? a + 1 : a; l1[o] = real - a;
+  }
+  return { i0, i1, l1 };
+}
+
+// The low-res logits (256 x 256) upsampled to the image and thresholded at 0, as a crop around its pixels.
+function maskCrop(logits, offset, height, width, taps) {
+  const L = 256;
+  let ly0 = L, ly1 = -1, lx0 = L, lx1 = -1;
+  for (let i = 0; i < L; i++) for (let j = 0; j < L; j++)
+    if (logits[offset + i * L + j] > 0) { if (i < ly0) ly0 = i; if (i > ly1) ly1 = i; if (j < lx0) lx0 = j; if (j > lx1) lx1 = j; }
+  if (ly1 < 0) return null;
+  const { ty, tx } = taps; // output rows/cols whose source cells touch the positive cells
+  let y0 = height, y1 = -1, x0 = width, x1 = -1;
+  for (let y = 0; y < height; y++) if (ty.i1[y] >= ly0 && ty.i0[y] <= ly1) { if (y < y0) y0 = y; y1 = y; }
+  for (let x = 0; x < width; x++) if (tx.i1[x] >= lx0 && tx.i0[x] <= lx1) { if (x < x0) x0 = x; x1 = x; }
+  const h = y1 - y0 + 1, w = x1 - x0 + 1, data = new Uint8Array(h * w);
+  let area = 0, my0 = h, my1 = -1, mx0 = w, mx1 = -1;
+  for (let y = 0; y < h; y++) {
+    const Y = y + y0, a = ty.i0[Y], b = ty.i1[Y], ly = ty.l1[Y];
+    for (let x = 0; x < w; x++) {
+      const X = x + x0, c = tx.i0[X], d = tx.i1[X], lx = tx.l1[X];
+      const top = logits[offset + a * L + c] * (1 - lx) + logits[offset + a * L + d] * lx;
+      const bot = logits[offset + b * L + c] * (1 - lx) + logits[offset + b * L + d] * lx;
+      if (top * (1 - ly) + bot * ly > 0) {
+        data[y * w + x] = 1; area++;
+        if (y < my0) my0 = y; if (y > my1) my1 = y; if (x < mx0) mx0 = x; if (x > mx1) mx1 = x;
+      }
+    }
+  }
+  if (!area) return null;
+  const ch = my1 - my0 + 1, cw = mx1 - mx0 + 1, crop = new Uint8Array(ch * cw); // trim to the mask's own pixels
+  for (let y = 0; y < ch; y++) crop.set(data.subarray((y + my0) * w + mx0, (y + my0) * w + mx0 + cw), y * cw);
+  return { y: y0 + my0, x: x0 + mx0, h: ch, w: cw, data: crop, area };
+}
+
+function overlap(a, b) {
+  const y0 = Math.max(a.y, b.y), y1 = Math.min(a.y + a.h, b.y + b.h), x0 = Math.max(a.x, b.x), x1 = Math.min(a.x + a.w, b.x + b.w);
+  let n = 0;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++)
+    if (a.data[(y - a.y) * a.w + x - a.x] && b.data[(y - b.y) * b.w + x - b.x]) n++;
+  return n;
+}
+
+function largestComponent(m) {
+  const { labels, regions } = components(m.data, m.h, m.w);
+  if (regions.length <= 1) return m;
+  const best = regions.reduce((p, q) => (q.area > p.area ? q : p));
+  const [y0, x0, y1, x1] = best.bbox, h = y1 - y0, w = x1 - x0, data = new Uint8Array(h * w);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) data[y * w + x] = labels[(y + y0) * m.w + x + x0] === best.label ? 1 : 0;
+  return { y: m.y + y0, x: m.x + x0, h, w, data, area: best.area };
+}
+
+// SAM on each box, then SEF's rules: best of 3 masks, oversized and small masks dropped,
+// duplicates (IoU >= 0.7) removed keeping the higher score, largest connected part kept.
+async function samMasks(ort, encoder, decoder, rgb, height, width, boxes,
+  { minArea = 400, duplicateIou = 0.7, maxMaskToBox = 25, progress } = {}) {
+  const t0 = performance.now();
+  const feats = await encoder.run({ image: new ort.Tensor("float32", samInput(rgb, height, width), [1, 3, 1024, 1024]) });
+  const tEncode = performance.now() - t0;
+  const taps = { ty: upsampleTaps(256, height), tx: upsampleTaps(256, width) };
+  const sx = 1024 / width, sy = 1024 / height, labels = new ort.Tensor("int32", new Int32Array([2, 3]), [1, 2]);
+  const proposals = [];
+  let oversized = 0;
+  const t1 = performance.now();
+  for (let k = 0; k < boxes.length; k++) {
+    const [x0, y0, x1, y1] = boxes[k];
+    const out = await decoder.run({
+      image_embed: feats.image_embed, high_res_0: feats.high_res_0, high_res_1: feats.high_res_1,
+      point_coords: new ort.Tensor("float32", new Float32Array([x0 * sx, y0 * sy, x1 * sx, y1 * sy]), [1, 2, 2]),
+      point_labels: labels,
+    });
+    const scores = out.scores.data;
+    let best = 0;
+    for (let i = 1; i < 3; i++) if (scores[i] > scores[best]) best = i;
+    const m = maskCrop(out.masks.data, best * 256 * 256, height, width, taps);
+    if (progress) await progress(k + 1, boxes.length);
+    if (!m) continue;
+    if (m.area > maxMaskToBox * (x1 - x0 + 1) * (y1 - y0 + 1)) { oversized++; continue; }
+    if (m.area >= minArea) proposals.push({ score: scores[best], box: boxes[k], mask: m });
+  }
+  const tDecode = performance.now() - t1;
+  const kept = [];
+  for (const p of proposals.sort((a, b) => b.score - a.score)) {
+    const dup = kept.some((q) => { const i = overlap(p.mask, q.mask); return i / (p.mask.area + q.mask.area - i) >= duplicateIou; });
+    if (!dup) kept.push(p);
+  }
+  const specimens = kept.map((p) => ({ score: p.score, box: p.box, mask: largestComponent(p.mask) }));
+  return { specimens, oversized, proposals: proposals.length, feats, ms: { samEncode: tEncode, samDecode: tDecode } };
+}
+
+// A label image (0 = background, n = specimen n), for comparing with SEF's own export.
+function labelImage(specimens, height, width) {
+  const out = new Uint16Array(height * width);
+  specimens.forEach(({ mask: m }, n) => {
+    for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) if (m.data[y * m.w + x]) out[(y + m.y) * width + x + m.x] = n + 1;
+  });
+  return out;
+}
+
+// SAM's mask for one box drawn by the user (best of the three masks), largest part kept.
+async function boxMask(ort, decoder, feats, height, width, box) {
+  const [x0, y0, x1, y1] = box, sx = 1024 / width, sy = 1024 / height;
+  const out = await decoder.run({
+    image_embed: feats.image_embed, high_res_0: feats.high_res_0, high_res_1: feats.high_res_1,
+    point_coords: new ort.Tensor("float32", new Float32Array([x0 * sx, y0 * sy, x1 * sx, y1 * sy]), [1, 2, 2]),
+    point_labels: new ort.Tensor("int32", new Int32Array([2, 3]), [1, 2]),
+  });
+  const scores = out.scores.data;
+  let best = 0;
+  for (let i = 1; i < 3; i++) if (scores[i] > scores[best]) best = i;
+  const m = maskCrop(out.masks.data, best * 256 * 256, height, width, { ty: upsampleTaps(256, height), tx: upsampleTaps(256, width) });
+  return m ? { score: scores[best], mask: largestComponent(m) } : null;
+}
+
+// SAM's mask for one clicked point (one_point_prompt): of the three masks, those covering at most half
+// the image; the best scoring one, its largest part kept. SAM pads a point prompt as it does in Python.
+async function pointMask(ort, decoder, feats, height, width, x, y) {
+  const out = await decoder.run({
+    image_embed: feats.image_embed, high_res_0: feats.high_res_0, high_res_1: feats.high_res_1,
+    point_coords: new ort.Tensor("float32", new Float32Array([x * (1024 / width), y * (1024 / height)]), [1, 1, 2]),
+    point_labels: new ort.Tensor("int32", new Int32Array([1]), [1, 1]),
+  });
+  const scores = out.scores.data, taps = { ty: upsampleTaps(256, height), tx: upsampleTaps(256, width) };
+  let best = null;
+  for (let i = 0; i < 3; i++) {
+    const m = maskCrop(out.masks.data, i * 256 * 256, height, width, taps);
+    if (m && m.area <= 0.5 * height * width && (!best || scores[i] > best.score)) best = { score: scores[i], mask: m };
+  }
+  return best ? { score: best.score, mask: largestComponent(best.mask) } : null;
+}
+
+// Masks lying inside a larger mask, and piles (remove_nested_polygons): a mask with at least 95 % of its
+// area inside a larger one is nested in the smallest such mask. Nested masks covering under half of their
+// container are dropped; a container holding 3 or more masks and over 10 times the median area is a pile
+// of touching specimens, so it is dropped and the specimens inside kept. Returns {kept, removed, groups}.
+function removeNested(specimens, { insideFraction = 0.95, maxCover = 0.5, minGroup = 3, groupRatio = 10 } = {}) {
+  const area = specimens.map((s) => s.mask.area), nested = new Map();
+  specimens.forEach((s, i) => {
+    if (!(area[i] > 0)) return;
+    let container = -1;
+    specimens.forEach((o, j) => {
+      if (j === i || !(area[j] > area[i])) return;
+      const a = s.mask, b = o.mask;
+      if (a.x >= b.x + b.w || b.x >= a.x + a.w || a.y >= b.y + b.h || b.y >= a.y + a.h) return;
+      if (overlap(a, b) >= insideFraction * area[i] && (container < 0 || area[j] < area[container])) container = j;
+    });
+    if (container >= 0) { if (!nested.has(container)) nested.set(container, []); nested.get(container).push(i); }
+  });
+  const sorted = area.slice().sort((p, q) => p - q), n = sorted.length;
+  const median = n ? (n % 2 ? sorted[(n - 1) / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2) : 0;
+  const removed = new Set();
+  let groups = 0;
+  for (const [c, members] of nested) {
+    if (members.length >= minGroup && area[c] > groupRatio * median) { removed.add(c); groups++; }
+    else if (members.reduce((t, k) => t + area[k], 0) < maxCover * area[c]) members.forEach((k) => removed.add(k));
+  }
+  return { kept: specimens.filter((_, i) => !removed.has(i)), removed: [...removed].sort((p, q) => p - q), groups };
+}
+
+/* ---- sef_measure.mjs ---- */
+// SEF's outlines and measurements in JavaScript, following segmenteveryforam
+// (predict_with_box_prompts, Grain.measure, get_summary, get_foram_morphometrics, touches_edge).
+
+// Outline of one 4-connected mask {x, y, w, h, data} as rasterio.features.shapes traces it:
+// pixel-edge corners in image coordinates (pixel centres at integers), starting at the top-left
+// corner of the first pixel in reading order and walking down its left side; corners only where
+// the outline turns; closed (last point = first). Holes are not followed.
+function traceRing(m) {
+  const { w, h, data } = m;
+  const at = (c, r) => c >= 0 && r >= 0 && c < w && r < h && data[r * w + c] === 1;
+  let start = -1;
+  for (let i = 0; i < data.length; i++) if (data[i]) { start = i; break; }
+  if (start < 0) return [];
+  const r0 = (start / w) | 0, c0 = start - r0 * w;
+  // Walk on pixel corners (cx, cy) = corner at the top-left of pixel (cx, cy). Directions: 0 down, 1 right, 2 up, 3 left.
+  // Moving with the mask on the walker's left: down the left side of a pixel has the pixel to the east.
+  const DX = [0, 1, 0, -1], DY = [1, 0, -1, 0];
+  // Pixel to the left / right ahead of the walker at corner (cx, cy) heading d.
+  const aheadLeft = (cx, cy, d) => d === 0 ? at(cx, cy) : d === 1 ? at(cx, cy - 1) : d === 2 ? at(cx - 1, cy - 1) : at(cx - 1, cy);
+  const aheadRight = (cx, cy, d) => d === 0 ? at(cx - 1, cy) : d === 1 ? at(cx, cy) : d === 2 ? at(cx, cy - 1) : at(cx - 1, cy - 1);
+  const ring = [];
+  let cx = c0, cy = r0, d = 0;
+  const sx = cx, sy = cy;
+  ring.push([cx, cy]);
+  for (let guard = 0; guard < 4 * (w + 2) * (h + 2) + 8; guard++) {
+    cx += DX[d]; cy += DY[d];
+    // At the new corner, choose the next direction: keep the mask on the left (4-connected).
+    const L = aheadLeft(cx, cy, d), R = aheadRight(cx, cy, d);
+    let nd;
+    if (!L) nd = (d + 1) % 4;            // turn left around the mask pixel
+    else if (R) nd = (d + 3) % 4;        // blocked ahead: turn right
+    else nd = d;                          // straight on
+    if (cx === sx && cy === sy) break;
+    if (nd !== d) ring.push([cx, cy]);
+    d = nd;
+  }
+  ring.push([sx, sy]);
+  return ring.map(([x, y]) => [x + m.x - 0.5, y + m.y - 0.5]);
+}
+
+// Area, centroid and second moments of the outline (measure_polygon): orientation made counter-clockwise
+// in the shoelace sense, as shapely's normalize().reverse() does.
+function measurePolygon(ring) {
+  let pts = ring.slice(0, -1);
+  let s = 0;
+  for (let i = 0; i < pts.length; i++) { const [x, y] = pts[i], [x2, y2] = pts[(i + 1) % pts.length]; s += x * y2 - x2 * y; }
+  if (s < 0) pts = pts.slice().reverse();
+  let A = 0, cxs = 0, cys = 0, ixx = 0, iyy = 0, ixy = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [x, y] = pts[i], [xn, yn] = pts[(i + 1) % pts.length], c = x * yn - xn * y;
+    A += c; cxs += (x + xn) * c; cys += (y + yn) * c;
+    ixx += (y * y + y * yn + yn * yn) * c; iyy += (x * x + x * xn + xn * xn) * c;
+    ixy += (x * yn + 2 * x * y + 2 * xn * yn + xn * y) * c;
+  }
+  A *= 0.5;
+  const Cx = cxs / (6 * A), Cy = cys / (6 * A);
+  return { area: Math.abs(A), centroid: [Cy, Cx], Ixx: Math.abs(ixx / 12 - A * Cy * Cy),
+    Iyy: Math.abs(iyy / 12 - A * Cx * Cx), Ixy: ixy / 24 - A * Cx * Cy };
+}
+
+function measureEllipse({ area, Ixx, Iyy, Ixy }) {
+  const theta = 0.5 * Math.atan2(2 * Ixy, Ixx - Iyy);
+  const common = Math.sqrt(((Ixx - Iyy) / 2) ** 2 + Ixy ** 2);
+  return { orientation: theta, major_axis_length: 4 * Math.sqrt(((Ixx + Iyy) / 2 + common) / area),
+    minor_axis_length: 4 * Math.sqrt(((Ixx + Iyy) / 2 - common) / area) };
+}
+
+// Perimeter without the pixel steps (measure_perimeter): resampled every pixel, smoothed with a Gaussian of sigma px.
+function measurePerimeter(ring, sigma = 2) {
+  const n = ring.length;
+  const steps = new Float64Array(n - 1);
+  let length = 0;
+  for (let i = 0; i < n - 1; i++) { steps[i] = Math.hypot(ring[i + 1][0] - ring[i][0], ring[i + 1][1] - ring[i][1]); length += steps[i]; }
+  if (sigma <= 0 || length < 8 * sigma) return length;
+  const dist = new Float64Array(n); for (let i = 1; i < n; i++) dist[i] = dist[i - 1] + steps[i - 1];
+  const count = Math.max(Math.round(length), 16);
+  const px = new Float64Array(count), py = new Float64Array(count);
+  let k = 0;
+  for (let j = 0; j < count; j++) { // np.interp on the cumulative distance
+    const t = j * (length / count); // as np.linspace(0, length, count, endpoint=False)
+    while (k < n - 2 && dist[k + 1] < t) k++;
+    const span = dist[k + 1] - dist[k], f = span > 0 ? (t - dist[k]) / span : 0;
+    px[j] = ring[k][0] + f * (ring[k + 1][0] - ring[k][0]); py[j] = ring[k][1] + f * (ring[k + 1][1] - ring[k][1]);
+  }
+  const reach = Math.ceil(3 * sigma), w = [];
+  let tw = 0;
+  for (let o = -reach; o <= reach; o++) { const v = Math.exp(-(o * o) / (2 * sigma * sigma)); w.push(v); tw += v; }
+  for (let i = 0; i < w.length; i++) w[i] /= tw;
+  const sxs = new Float64Array(count), sys = new Float64Array(count);
+  for (let j = 0; j < count; j++) {
+    let a = 0, b = 0;
+    for (let o = -reach; o <= reach; o++) { // np.convolve(..., mode="valid") on the wrapped samples
+      const idx = (((j - o) % count) + count) % count, wt = w[o + reach];
+      a += wt * px[idx]; b += wt * py[idx];
+    }
+    sxs[j] = a; sys[j] = b;
+  }
+  let p = 0;
+  for (let j = 0; j < count; j++) { const q = (j + 1) % count; p += Math.hypot(sxs[q] - sxs[j], sys[q] - sys[j]); }
+  return p;
+}
+
+function convexHull(points) {
+  const pts = points.slice(0, -1).map((p) => [p[0], p[1]]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lower = [], upper = [];
+  for (const p of pts) { while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop(); lower.push(p); }
+  for (let i = pts.length - 1; i >= 0; i--) { const p = pts[i]; while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop(); upper.push(p); }
+  return lower.slice(0, -1).concat(upper.slice(0, -1));
+}
+
+// Caliper (Feret) diameters on the convex hull (measure_feret).
+function measureFeret(ring) {
+  const hull = convexHull(ring);
+  if (hull.length < 3) return { max_feret_length: 0, min_feret_length: 0 };
+  let maxF = 0;
+  for (let i = 0; i < hull.length; i++) for (let j = 0; j < hull.length; j++)
+    maxF = Math.max(maxF, Math.hypot(hull[i][0] - hull[j][0], hull[i][1] - hull[j][1]));
+  let minF = Infinity;
+  for (let i = 0; i < hull.length; i++) {
+    const a = hull[i], b = hull[(i + 1) % hull.length], ex = b[0] - a[0], ey = b[1] - a[1], len = Math.hypot(ex, ey);
+    if (!(len > 0)) continue;
+    const nx = -ey / len, ny = ex / len, base = a[0] * nx + a[1] * ny;
+    let far = 0;
+    for (const p of hull) far = Math.max(far, Math.abs(p[0] * nx + p[1] * ny - base));
+    minF = Math.min(minF, far);
+  }
+  return { max_feret_length: maxF, min_feret_length: minF };
+}
+
+function touchesEdge(ring, width, height, margin = 2) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of ring) { if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y; }
+  return x0 <= margin || y0 <= margin || x1 >= width - 1 - margin || y1 >= height - 1 - margin;
+}
+
+// One row of foram_data.csv for each outline, as the desktop app's export writes it.
+const COLUMNS = ["image_id", "sample_id", "species", "depth_ccsf", "Age_Ma", "foram_id", "area_mm2", "perimeter_mm",
+  "major_diameter_mm", "minor_diameter_mm", "max_feret_diameter_mm", "min_feret_diameter_mm", "orientation_rad",
+  "aspect_ratio", "elongation", "roundness", "equivalent_diameter_mm", "circularity", "perimeter_area_ratio",
+  "orientation_deg", "centroid_y_px", "centroid_x_px", "touches_edge"];
+
+function foramRows(rings, pixelsPerMeter, metadata, width, height) {
+  return rings.map((ring, i) => {
+    const poly = measurePolygon(ring), ell = measureEllipse(poly), fer = measureFeret(ring), per = measurePerimeter(ring);
+    const m = pixelsPerMeter;
+    const area = (poly.area / (m * m)) * 1e6, perimeter = (per / m) * 1000;
+    const major = (ell.major_axis_length / m) * 1000, minor = (ell.minor_axis_length / m) * 1000;
+    const ratio = (a, b) => (Number.isFinite(a / b) ? a / b : NaN);
+    return {
+      image_id: metadata.image_id, sample_id: metadata.sample_id, species: metadata.species ?? "",
+      depth_ccsf: metadata.depth_ccsf, Age_Ma: metadata.Age_Ma, foram_id: i + 1,
+      area_mm2: area, perimeter_mm: perimeter, major_diameter_mm: major, minor_diameter_mm: minor,
+      max_feret_diameter_mm: (fer.max_feret_length / m) * 1000, min_feret_diameter_mm: (fer.min_feret_length / m) * 1000,
+      orientation_rad: ell.orientation, aspect_ratio: ratio(major, minor), elongation: 1 - ratio(minor, major),
+      roundness: ratio(minor, major), equivalent_diameter_mm: Math.sqrt((4 * area) / Math.PI),
+      circularity: ratio(4 * Math.PI * area, perimeter ** 2), perimeter_area_ratio: ratio(perimeter, area),
+      orientation_deg: (ell.orientation * 180) / Math.PI, centroid_y_px: poly.centroid[0], centroid_x_px: poly.centroid[1],
+      touches_edge: touchesEdge(ring, width, height),
+    };
+  });
+}
+
+// A float as Python's repr writes it (pandas' to_csv uses it): shortest round-trip digits,
+// scientific notation below 1e-4 or from 1e16, and ".0" on whole numbers.
+function pyFloat(x) {
+  if (Number.isNaN(x) || x === null || x === undefined) return "";
+  if (!Number.isFinite(x)) return x > 0 ? "inf" : "-inf";
+  if (x === 0) return Object.is(x, -0) ? "-0.0" : "0.0";
+  const [mant, expStr] = x.toExponential().split("e");
+  const exp = parseInt(expStr, 10), neg = mant.startsWith("-"), digits = mant.replace("-", "").replace(".", "");
+  let s;
+  if (exp < -4 || exp >= 16) {
+    s = digits[0] + (digits.length > 1 ? "." + digits.slice(1) : "") + "e" + (exp < 0 ? "-" : "+") + String(Math.abs(exp)).padStart(2, "0");
+  } else if (exp < 0) {
+    s = "0." + "0".repeat(-exp - 1) + digits;
+  } else if (digits.length <= exp + 1) {
+    s = digits + "0".repeat(exp + 1 - digits.length) + ".0";
+  } else {
+    s = digits.slice(0, exp + 1) + "." + digits.slice(exp + 1);
+  }
+  return (neg ? "-" : "") + s;
+}
+
+const FLOAT_COLUMNS = new Set(COLUMNS.slice(6, 22));
+
+function csvField(v) {
+  const s = String(v);
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+
+function toCSV(rows, columns = COLUMNS) {
+  const lines = [columns.join(",")];
+  for (const row of rows) lines.push(columns.map((c) => {
+    const v = row[c];
+    if (FLOAT_COLUMNS.has(c)) return pyFloat(v);
+    if (typeof v === "boolean") return v ? "True" : "False";
+    if (v === null || v === undefined || (typeof v === "number" && Number.isNaN(v))) return "";
+    if (typeof v === "number" && !Number.isInteger(v)) return pyFloat(v);
+    return csvField(v);
+  }).join(","));
+  return lines.join("\n") + "\n";
+}
+
+/* ---- sef_scalebar.mjs ---- */
+// Printed scale bars, following segmenteveryforam.scale_bar (find_scale_bars, snap_to_scale_bar).
+
+const pyRound = (v) => { const f = Math.floor(v), d = v - f; return d > 0.5 ? f + 1 : d < 0.5 ? f : (f % 2 === 0 ? f : f + 1); };
+
+// rgb: Uint8Array H*W*3. Returns candidates best first: {points: [[x0, y], [x1, y]], length_px, thickness, ticks, polarity, score}.
+function findScaleBars(rgb, height, width, { maxThickness = 10, minLengthFraction = 0.02 } = {}) {
+  const N = height * width, bright = new Float32Array(N), dark = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    const r = rgb[3 * i], g = rgb[3 * i + 1], b = rgb[3 * i + 2];
+    bright[i] = Math.max(r, g, b); dark[i] = Math.min(r, g, b);
+  }
+  const minLength = Math.max(20, Math.trunc(minLengthFraction * width)), offset = maxThickness + 3;
+  const candidates = [];
+  for (const polarity of [1, -1]) {
+    const signal = new Float32Array(N);
+    for (let i = 0; i < N; i++) signal[i] = polarity === 1 ? bright[i] : -dark[i];
+    // Contrast with the background `offset` rows above or below (np.roll wraps around).
+    const line = new Uint8Array(N);
+    for (let y = 0; y < height; y++) {
+      const ya = (y - offset + height) % height, yb = (y + offset) % height;
+      for (let x = 0; x < width; x++) {
+        const s = signal[y * width + x], m = Math.min(signal[ya * width + x], signal[yb * width + x]);
+        line[y * width + x] = s - m > 60 ? 1 : 0;
+      }
+    }
+    // Binary opening with a 1 x minLength line: keep horizontal runs at least minLength long.
+    const kept = new Uint8Array(N);
+    for (let y = 0; y < height; y++) {
+      let x = 0;
+      while (x < width) {
+        if (!line[y * width + x]) { x++; continue; }
+        let e = x; while (e < width && line[y * width + e]) e++;
+        if (e - x >= minLength) kept.fill(1, y * width + x, y * width + e);
+        x = e;
+      }
+    }
+    // 4-connected labels and their bounding boxes (ndi.label, ndi.find_objects).
+    const labels = new Int32Array(N), boxes = [], stack = [];
+    let next = 0;
+    for (let i = 0; i < N; i++) {
+      if (!kept[i] || labels[i]) continue;
+      next++; let r0 = height, r1 = -1, c0 = width, c1 = -1;
+      stack.push(i); labels[i] = next;
+      while (stack.length) {
+        const p = stack.pop(), y = (p / width) | 0, x = p - y * width;
+        if (y < r0) r0 = y; if (y > r1) r1 = y; if (x < c0) c0 = x; if (x > c1) c1 = x;
+        for (const q of [x > 0 ? p - 1 : -1, x < width - 1 ? p + 1 : -1, y > 0 ? p - width : -1, y < height - 1 ? p + width : -1])
+          if (q >= 0 && kept[q] && !labels[q]) { labels[q] = next; stack.push(q); }
+      }
+      boxes.push({ index: next, rs: r0, re: r1 + 1, cs: c0, ce: c1 + 1 });
+    }
+    for (const { index, rs, re, cs, ce } of boxes) {
+      const thickness = re - rs, length = ce - cs;
+      if (thickness > maxThickness || length < minLength) continue;
+      const y = (rs + re - 1) / 2;
+      let x0 = cs - 0.5, x1 = ce - 0.5;
+      let sum = 0;
+      for (let r = rs; r < re; r++) for (let c = cs; c < ce; c++) sum += signal[r * width + c];
+      const strongAbove = sum / (thickness * length) - 40;
+      const strong = (r, c) => signal[r * width + c] > strongAbove;
+      const bandStart = Math.max(0, rs - 4 * maxThickness), bandStop = Math.min(height, re + 4 * maxThickness);
+      const tickHeight = (c) => {
+        for (let r = rs; r < re; r++) if (!strong(r, c)) return 0;
+        let top = rs, bottom = re - 1;
+        while (top > bandStart && strong(top - 1, c)) top--;
+        while (bottom < bandStop - 1 && strong(bottom + 1, c)) bottom++;
+        return bottom - top + 1;
+      };
+      const tickColumns = (first, last) => { const out = []; for (let c = Math.max(0, first); c < Math.min(width, last); c++) if (tickHeight(c) >= thickness + 4) out.push(c); return out; };
+      let ticks = 0;
+      const left = tickColumns(cs - 2, cs + 4);
+      if (left.length) { x0 = (Math.min(...left) + Math.max(...left)) / 2; ticks++; }
+      const right = tickColumns(ce - 4, ce + 2);
+      if (right.length) { x1 = (Math.min(...right) + Math.max(...right)) / 2; ticks++; }
+      // One flat colour along the bar.
+      const middle = pyRound(y), a = cs + 3, b = ce - 3, n = Math.max(0, b - a);
+      if (n < 10) continue;
+      const mean = [0, 0, 0], sq = [0, 0, 0];
+      for (let c = a; c < b; c++) for (let ch = 0; ch < 3; ch++) mean[ch] += rgb[3 * (middle * width + c) + ch];
+      for (let ch = 0; ch < 3; ch++) mean[ch] /= n;
+      for (let c = a; c < b; c++) for (let ch = 0; ch < 3; ch++) sq[ch] += (rgb[3 * (middle * width + c) + ch] - mean[ch]) ** 2;
+      if (Math.max(...sq.map((v) => Math.sqrt(v / n))) > 2.5) continue;
+      // The rows just above and below are background, not more of the same colour.
+      const sameShare = (row) => {
+        let k = 0;
+        for (let c = a; c < b; c++) {
+          let dmax = 0; for (let ch = 0; ch < 3; ch++) dmax = Math.max(dmax, Math.abs(rgb[3 * (row * width + c) + ch] - mean[ch]));
+          if (dmax < 30) k++;
+        }
+        return k / n;
+      };
+      if ([rs - 2, re + 1].some((row) => row >= 0 && row < height && sameShare(row) > 0.3)) continue;
+      if (polarity === -1) {
+        const around = [];
+        for (let r = Math.max(0, rs - 3 * offset); r < Math.min(height, re + 3 * offset); r++) for (let c = a; c < b; c++) around.push(signal[r * width + c]);
+        around.sort((p, q) => p - q);
+        const k = around.length, median = k % 2 ? around[(k - 1) / 2] : (around[k / 2 - 1] + around[k / 2]) / 2;
+        let s = 0; for (let r = rs; r < re; r++) for (let c = a; c < b; c++) s += signal[r * width + c];
+        if (s / (thickness * n) < median + 60) continue;
+      }
+      let own = 0;
+      for (let r = rs; r < re; r++) for (let c = cs; c < ce; c++) if (labels[r * width + c] === index) own++;
+      const straightness = own / (thickness * length);
+      candidates.push({ points: [[x0, y], [x1, y]], length_px: x1 - x0, thickness, ticks, polarity, score: length * (1 + ticks) * straightness });
+    }
+  }
+  return candidates.map((c, i) => [c, i]).sort((p, q) => q[0].score - p[0].score || p[1] - q[1]).map((p) => p[0]);
+}
+
+// Move a click to the nearest detected bar end within `radius` px.
+function snapToScaleBar(candidates, x, y, radius = 25) {
+  let best = null, bd = Infinity;
+  for (const c of candidates) for (const p of c.points) { const d = Math.hypot(p[0] - x, p[1] - y); if (d < bd) { bd = d; best = p; } }
+  return best && bd <= radius ? [best[0], best[1]] : [x, y];
+}
+
+/* ---- sef_edit.mjs ---- */
+// Editing masks: split touching specimens, merge two masks, apply brush strokes.
+// Follows web_app.split_mask, merge_polygons and apply_fix, on pixel masks {x, y, w, h, data, area}.
+
+const SPLIT_DEPTH = 0.12, SPLIT_MIN_SIZE = 0.3, MIN_PIECE_FRACTION = 0.05;
+
+// Exact Euclidean distance from each pixel to the nearest pixel where `on` is 0
+// (scipy.ndimage.distance_transform_edt), by Felzenszwalb and Huttenlocher's two passes.
+function distanceTransform(on, w, h) {
+  const INF = 1e20, f = new Float64Array(Math.max(w, h)), d = new Float64Array(Math.max(w, h));
+  const v = new Int32Array(Math.max(w, h)), z = new Float64Array(Math.max(w, h) + 1);
+  const grid = new Float64Array(w * h);
+  for (let i = 0; i < w * h; i++) grid[i] = on[i] ? INF : 0;
+  const pass = (n, get, set) => {
+    for (let q = 0; q < n; q++) f[q] = get(q);
+    let k = 0; v[0] = 0; z[0] = -INF; z[1] = INF;
+    for (let q = 1; q < n; q++) {
+      let s = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+      while (s <= z[k]) { k--; s = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]); }
+      k++; v[k] = q; z[k] = s; z[k + 1] = INF;
+    }
+    k = 0;
+    for (let q = 0; q < n; q++) { while (z[k + 1] < q) k++; d[q] = (q - v[k]) ** 2 + f[v[k]]; }
+    for (let q = 0; q < n; q++) set(q, d[q]);
+  };
+  for (let x = 0; x < w; x++) pass(h, (y) => grid[y * w + x], (y, val) => { grid[y * w + x] = val; });
+  for (let y = 0; y < h; y++) pass(w, (x) => grid[y * w + x], (x, val) => { grid[y * w + x] = val; });
+  for (let i = 0; i < w * h; i++) grid[i] = Math.sqrt(grid[i]);
+  return grid;
+}
+
+// Greyscale reconstruction by dilation of `marker` under `mask`, 8-connected (skimage.morphology.reconstruction).
+function reconstruct(marker, mask, w, h) {
+  const r = Float64Array.from(marker);
+  for (let i = 0; i < r.length; i++) if (r[i] > mask[i]) r[i] = mask[i];
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { // forward: neighbours above and to the left
+      const i = y * w + x; let m = r[i];
+      if (x > 0) m = Math.max(m, r[i - 1]);
+      if (y > 0) { m = Math.max(m, r[i - w]); if (x > 0) m = Math.max(m, r[i - w - 1]); if (x < w - 1) m = Math.max(m, r[i - w + 1]); }
+      m = Math.min(m, mask[i]); if (m > r[i]) { r[i] = m; changed = true; }
+    }
+    for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) { // backward: below and to the right
+      const i = y * w + x; let m = r[i];
+      if (x < w - 1) m = Math.max(m, r[i + 1]);
+      if (y < h - 1) { m = Math.max(m, r[i + w]); if (x < w - 1) m = Math.max(m, r[i + w + 1]); if (x > 0) m = Math.max(m, r[i + w - 1]); }
+      m = Math.min(m, mask[i]); if (m > r[i]) { r[i] = m; changed = true; }
+    }
+  }
+  return r;
+}
+
+// Regional maxima at least h high (skimage.morphology.h_maxima for a float image).
+function hMaxima(img, w, h, depth) {
+  let lo = Infinity, hi = -Infinity;
+  for (const v of img) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  const out = new Uint8Array(w * h);
+  if (depth > hi - lo) return out;
+  const shifted = new Float64Array(img.length);
+  for (let i = 0; i < img.length; i++) shifted[i] = img[i] - depth - 2 * 1e-15 * Math.abs(img[i]); // 2 * np.finfo(float64).resolution * |image|
+  const rec = reconstruct(shifted, img, w, h);
+  for (let i = 0; i < img.length; i++) out[i] = img[i] - rec[i] >= depth ? 1 : 0;
+  return out;
+}
+
+// 4-connected labels in raster order (scipy.ndimage.label).
+function label4(on, w, h) {
+  const lab = new Int32Array(w * h), stack = [];
+  let n = 0;
+  for (let i = 0; i < on.length; i++) {
+    if (!on[i] || lab[i]) continue;
+    n++; lab[i] = n; stack.push(i);
+    while (stack.length) {
+      const p = stack.pop(), y = (p / w) | 0, x = p - y * w;
+      for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, y > 0 ? p - w : -1, y < h - 1 ? p + w : -1])
+        if (q >= 0 && on[q] && !lab[q]) { lab[q] = n; stack.push(q); }
+    }
+  }
+  return { lab, n };
+}
+
+// Marker watershed on `cost` inside `inside`, 4-connected, leaving a one-pixel dividing line (label 0)
+// where two basins meet (skimage.segmentation.watershed(..., watershed_line=True)).
+function watershed(cost, markers, inside, w, h) {
+  const out = Int32Array.from(markers), heap = [];
+  let age = 0;
+  const push = (v, a, i) => { heap.push([v, a, i]); let c = heap.length - 1; while (c > 0) { const p = (c - 1) >> 1; if (less(heap[c], heap[p])) { [heap[c], heap[p]] = [heap[p], heap[c]]; c = p; } else break; } };
+  const less = (a, b) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
+  const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let c = 0; for (;;) { const l = 2 * c + 1, r = l + 1; let m = c; if (l < heap.length && less(heap[l], heap[m])) m = l; if (r < heap.length && less(heap[r], heap[m])) m = r; if (m === c) break; [heap[c], heap[m]] = [heap[m], heap[c]]; c = m; } } return top; };
+  const nb = (i) => { const y = (i / w) | 0, x = i - y * w; return [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1]; };
+  const LINE = -1;
+  for (let i = 0; i < out.length; i++) if (out[i] > 0) push(cost[i], 0, i);
+  while (heap.length) {
+    const [, , i] = pop();
+    const own = out[i];
+    if (own <= 0) continue;
+    if (markers[i] === 0) { // a flooded pixel touching another basin becomes part of the line
+      if (nb(i).some((q) => q >= 0 && out[q] > 0 && out[q] !== own)) { out[i] = LINE; continue; }
+    }
+    for (const q of nb(i)) if (q >= 0 && inside[q] && out[q] === 0) { out[q] = own; push(cost[q], ++age, q); }
+  }
+  for (let i = 0; i < out.length; i++) if (out[i] < 0) out[i] = 0;
+  return out;
+}
+
+function trimmed(win, on) { // a window mask -> the mask of its largest 4-connected part, trimmed to its pixels
+  const { lab, n } = label4(on, win.w, win.h);
+  if (!n) return null;
+  const area = new Int32Array(n + 1);
+  for (const v of lab) if (v) area[v]++;
+  let best = 1; for (let k = 2; k <= n; k++) if (area[k] > area[best]) best = k;
+  let x0 = win.w, y0 = win.h, x1 = -1, y1 = -1;
+  for (let i = 0; i < lab.length; i++) if (lab[i] === best) { const y = (i / win.w) | 0, x = i - y * win.w; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  const w = x1 - x0 + 1, h = y1 - y0 + 1, data = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) data[y * w + x] = lab[(y + y0) * win.w + x + x0] === best ? 1 : 0;
+  return { x: win.x + x0, y: win.y + y0, w, h, data, area: area[best] };
+}
+
+// All 4-connected parts of a window mask, largest first.
+function parts(win, on) { // every 4-connected part, largest first
+  const { lab, n } = label4(on, win.w, win.h), box = [];
+  for (let k = 0; k <= n; k++) box.push([win.w, win.h, -1, -1, 0]);
+  for (let i = 0; i < lab.length; i++) {
+    const k = lab[i]; if (!k) continue;
+    const y = (i / win.w) | 0, x = i - y * win.w, b = box[k];
+    if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y; b[4]++;
+  }
+  const out = [];
+  for (let k = 1; k <= n; k++) {
+    const [x0, y0, x1, y1, area] = box[k], w = x1 - x0 + 1, h = y1 - y0 + 1, data = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) data[y * w + x] = lab[(y + y0) * win.w + x + x0] === k ? 1 : 0;
+    out.push({ x: win.x + x0, y: win.y + y0, w, h, data, area });
+  }
+  return out.sort((a, b) => b.area - a.area);
+}
+
+// The mask placed in a window padded by `pad` pixels.
+function windowOf(m, pad) {
+  const w = m.w + 2 * pad, h = m.h + 2 * pad, on = new Uint8Array(w * h);
+  for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) on[(y + pad) * w + x + pad] = m.data[y * m.w + x];
+  return { win: { x: m.x - pad, y: m.y - pad, w, h }, on };
+}
+
+// Split a mask covering touching specimens along the narrow necks between them.
+// Returns the pieces, largest first, or [] when there is no clear neck.
+function splitMask(m) {
+  const { win, on } = windowOf(m, 2), { w, h } = win;
+  const dist = distanceTransform(on, w, h);
+  let widest = 0; for (const v of dist) if (v > widest) widest = v;
+  if (widest < 3) return [];
+  const { lab: peaks, n } = label4(hMaxima(dist, w, h, SPLIT_DEPTH * widest), w, h);
+  const heights = new Float64Array(n + 1);
+  for (let i = 0; i < peaks.length; i++) if (peaks[i] && dist[i] > heights[peaks[i]]) heights[peaks[i]] = dist[i];
+  const keep = []; for (let k = 1; k <= n; k++) if (heights[k] >= SPLIT_MIN_SIZE * widest) keep.push(k);
+  if (keep.length < 2) return [];
+  const keepSet = new Set(keep), markers = new Int32Array(peaks.length), cost = new Float64Array(dist.length);
+  for (let i = 0; i < peaks.length; i++) { markers[i] = keepSet.has(peaks[i]) ? peaks[i] : 0; cost[i] = -dist[i]; }
+  const basins = watershed(cost, markers, on, w, h);
+  let pieces = [];
+  for (const k of keep) {
+    const one = new Uint8Array(basins.length); for (let i = 0; i < basins.length; i++) one[i] = basins[i] === k ? 1 : 0;
+    const p = trimmed(win, one); if (p) pieces.push(p);
+  }
+  pieces.sort((a, b) => b.area - a.area);
+  pieces = pieces.filter((p) => p.area >= MIN_PIECE_FRACTION * m.area);
+  return pieces.length > 1 ? pieces : [];
+}
+
+// Join two masks into one, closing a gap of up to `maxGap` pixels: grow both by the gap, join, shrink back.
+// Returns null when they are further apart than that.
+function mergeMasks(a, b, maxGap = 16) {
+  const pad = maxGap + 2, x0 = Math.min(a.x, b.x) - pad, y0 = Math.min(a.y, b.y) - pad;
+  const w = Math.max(a.x + a.w, b.x + b.w) + pad - x0, h = Math.max(a.y + a.h, b.y + b.h) + pad - y0;
+  const win = { x: x0, y: y0, w, h }, union = new Uint8Array(w * h);
+  for (const m of [a, b]) for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) if (m.data[y * m.w + x]) union[(y + m.y - y0) * w + x + m.x - x0] = 1;
+  const one = (on) => label4(on, w, h).n === 1;
+  if (one(union)) return trimmed(win, union);
+  const outside = new Uint8Array(w * h); for (let i = 0; i < union.length; i++) outside[i] = union[i] ? 0 : 1;
+  const toMask = distanceTransform(outside, w, h); // distance from each pixel to the masks
+  for (let gap = 1; gap <= maxGap; gap *= 2) {
+    const grown = new Uint8Array(w * h); for (let i = 0; i < grown.length; i++) grown[i] = toMask[i] <= gap ? 1 : 0;
+    const toEdge = distanceTransform(grown, w, h); // shrink back: keep pixels more than `gap` inside the grown shape
+    const closed = new Uint8Array(w * h); for (let i = 0; i < closed.length; i++) closed[i] = toEdge[i] > gap || union[i] ? 1 : 0;
+    if (one(closed)) return trimmed(win, closed);
+  }
+  return null;
+}
+
+// Brush strokes on a mask: `add` and `cut` are window masks {x, y, w, h, data}. Returns the pieces, largest first,
+// without crumbs under MIN_PIECE_FRACTION of the largest; [] when nothing is left.
+function applyPaint(m, add, cut) {
+  const x0 = Math.min(m.x, add.x), y0 = Math.min(m.y, add.y);
+  const w = Math.max(m.x + m.w, add.x + add.w) - x0, h = Math.max(m.y + m.h, add.y + add.h) - y0;
+  const on = new Uint8Array(w * h);
+  for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) if (m.data[y * m.w + x]) on[(y + m.y - y0) * w + x + m.x - x0] = 1;
+  for (const [src, val] of [[add, 1], [cut, 0]]) for (let y = 0; y < src.h; y++) for (let x = 0; x < src.w; x++) {
+    if (!src.data[y * src.w + x]) continue;
+    const X = x + src.x - x0, Y = y + src.y - y0; if (X >= 0 && Y >= 0 && X < w && Y < h) on[Y * w + X] = val;
+  }
+  const pieces = parts({ x: x0, y: y0, w, h }, on);
+  return pieces.filter((p) => p.area >= MIN_PIECE_FRACTION * (pieces[0]?.area || 0));
+}
+
+// A point well inside the mask (the pixel furthest from its edge), for writing the specimen's number.
+function labelPoint(m) {
+  const { win, on } = windowOf(m, 1), dist = distanceTransform(on, win.w, win.h);
+  let best = 0; for (let i = 1; i < dist.length; i++) if (dist[i] > dist[best]) best = i;
+  return [win.x + (best % win.w), win.y + ((best / win.w) | 0)];
+}
+
+/* ---- sef_export.mjs ---- */
+// The export: summary statistics (summarize_foram_morphometrics), PNG and ZIP files, and figures.
+
+const METRICS = ["area_mm2", "perimeter_mm", "major_diameter_mm", "minor_diameter_mm", "equivalent_diameter_mm",
+  "aspect_ratio", "elongation", "roundness", "circularity", "perimeter_area_ratio", "max_feret_diameter_mm", "min_feret_diameter_mm"];
+
+function quantile(sorted, q) { // pandas' default linear interpolation
+  const pos = (sorted.length - 1) * q, lo = Math.floor(pos), hi = Math.ceil(pos);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+}
+
+// One row per group (all rows when groupBy is null) with counts and the statistics of each metric.
+function summarize(rows, groupBy = null) {
+  const groups = new Map();
+  if (!groupBy) groups.set(null, rows);
+  else for (const r of rows) { const k = r[groupBy]; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); } // first-seen order, like sort=False
+  const out = [];
+  for (const [key, group] of groups) {
+    const row = {};
+    if (groupBy) row[groupBy] = key;
+    row.n_specimens = group.length;
+    row.image_ids = [...new Set(group.map((r) => r.image_id).filter((v) => v !== null && v !== undefined).map(String))].sort().join(",");
+    for (const m of METRICS) {
+      const v = group.map((r) => r[m]).filter((x) => Number.isFinite(x));
+      if (!v.length) { for (const s of ["mean", "median", "std", "p25", "p75", "p95", "iqr"]) row[`${s}_${m}`] = NaN; continue; }
+      const sorted = v.slice().sort((a, b) => a - b), n = v.length, mean = v.reduce((a, b) => a + b, 0) / n;
+      row[`mean_${m}`] = mean;
+      row[`median_${m}`] = quantile(sorted, 0.5);
+      row[`std_${m}`] = n > 1 ? Math.sqrt(v.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1)) : NaN;
+      const p25 = quantile(sorted, 0.25), p75 = quantile(sorted, 0.75);
+      row[`p25_${m}`] = p25; row[`p75_${m}`] = p75; row[`p95_${m}`] = quantile(sorted, 0.95); row[`iqr_${m}`] = p75 - p25;
+    }
+    out.push(row);
+  }
+  return out;
+}
+
+const summaryColumns = (rows) => Object.keys(rows[0] || {});
+
+// ---------- PNG ----------
+const CRC_TABLE = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(bytes, crc = 0) { let c = crc ^ 0xffffffff; for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+
+async function compress(bytes, format) {
+  const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream(format));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+// PNG of a greyscale (channels 1) or RGB (channels 3) image; depth 8 or 16 (16 for greyscale only, big-endian).
+async function encodePNG(pixels, width, height, channels, depth = 8) {
+  const bpp = channels * (depth / 8), stride = width * bpp, raw = new Uint8Array((stride + 1) * height);
+  for (let y = 0; y < height; y++) {
+    const o = y * (stride + 1) + 1;
+    if (depth === 8) raw.set(pixels.subarray(y * stride, (y + 1) * stride), o);
+    else for (let x = 0; x < width; x++) { const v = pixels[y * width + x]; raw[o + 2 * x] = v >> 8; raw[o + 2 * x + 1] = v & 255; }
+  }
+  const idat = await compress(raw, "deflate");
+  const chunk = (type, data) => {
+    const out = new Uint8Array(12 + data.length), dv = new DataView(out.buffer);
+    dv.setUint32(0, data.length); for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+    out.set(data, 8); dv.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length))); return out;
+  };
+  const ihdr = new Uint8Array(13), dv = new DataView(ihdr.buffer);
+  dv.setUint32(0, width); dv.setUint32(4, height); ihdr[8] = depth; ihdr[9] = channels === 3 ? 2 : 0;
+  const parts = [new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", idat), chunk("IEND", new Uint8Array())];
+  return concat(parts);
+}
+
+function concat(parts) { const n = parts.reduce((a, p) => a + p.length, 0), out = new Uint8Array(n); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out; }
+
+// ---------- ZIP ----------
+// files: [{name, data: Uint8Array | string}]. Deflated entries, UTF-8 names, local time stamps.
+async function makeZip(files, date = new Date()) {
+  const enc = new TextEncoder(), local = [], central = [];
+  const time = (date.getHours() << 11) | (date.getMinutes() << 5) | (date.getSeconds() >> 1);
+  const day = ((date.getFullYear() - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate();
+  let offset = 0;
+  for (const f of files) {
+    const data = typeof f.data === "string" ? enc.encode(f.data) : f.data, name = enc.encode(f.name);
+    const packed = await compress(data, "deflate-raw"), crc = crc32(data);
+    const head = new Uint8Array(30 + name.length), h = new DataView(head.buffer);
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 8, true);
+    h.setUint16(10, time, true); h.setUint16(12, day, true); h.setUint32(14, crc, true);
+    h.setUint32(18, packed.length, true); h.setUint32(22, data.length, true); h.setUint16(26, name.length, true); head.set(name, 30);
+    const cd = new Uint8Array(46 + name.length), c = new DataView(cd.buffer);
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(10, 8, true);
+    c.setUint16(12, time, true); c.setUint16(14, day, true); c.setUint32(16, crc, true); c.setUint32(20, packed.length, true);
+    c.setUint32(24, data.length, true); c.setUint16(28, name.length, true); c.setUint32(42, offset, true); cd.set(name, 46);
+    local.push(head, packed); central.push(cd); offset += head.length + packed.length;
+  }
+  const cdSize = central.reduce((a, p) => a + p.length, 0), end = new Uint8Array(22), e = new DataView(end.buffer);
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true);
+  e.setUint32(12, cdSize, true); e.setUint32(16, offset, true);
+  return concat([...local, ...central, end]);
+}
+
+// ---------- figures ----------
+const pngBytes = async (c) => new Uint8Array(await (await c.convertToBlob({ type: "image/png" })).arrayBuffer());
+
+// The image with the masks shaded and each specimen numbered by foram_id, under a title (labelled_specimens.png).
+// masks: [{x, y, w, h, data}], colors: [[r, g, b]], points: [[x, y]] inside each mask.
+async function labelledFigure(rgba, width, height, masks, colors, points, title) {
+  const out = new Uint8ClampedArray(rgba);
+  masks.forEach((m, n) => {
+    const [r, g, b] = colors[n];
+    for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) {
+      if (!m.data[y * m.w + x]) continue;
+      const edge = y === 0 || x === 0 || y === m.h - 1 || x === m.w - 1 || !m.data[(y - 1) * m.w + x] || !m.data[(y + 1) * m.w + x] || !m.data[y * m.w + x - 1] || !m.data[y * m.w + x + 1];
+      const p = ((y + m.y) * width + x + m.x) * 4, a = edge ? 0.9 : 0.35;
+      out[p] = out[p] * (1 - a) + r * a; out[p + 1] = out[p + 1] * (1 - a) + g * a; out[p + 2] = out[p + 2] * (1 - a) + b * a;
+    }
+  });
+  const scale = Math.min(1, 2400 / width), W = Math.round(width * scale), H = Math.round(height * scale), top = Math.max(36, Math.round(W / 40));
+  const img = new OffscreenCanvas(width, height); img.getContext("2d").putImageData(new ImageData(out, width, height), 0, 0);
+  const c = new OffscreenCanvas(W, H + top), g = c.getContext("2d");
+  g.fillStyle = "#fff"; g.fillRect(0, 0, W, H + top); g.drawImage(img, 0, top, W, H);
+  g.fillStyle = "#111"; g.font = `${Math.round(top * 0.45)}px system-ui, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(title, W / 2, top / 2);
+  // Numbers about a third of a typical specimen's width, as in the desktop app (6 to 18 pt at 12 inches wide).
+  const sizes = masks.map((m) => Math.sqrt(m.area)).sort((p, q) => p - q), typical = sizes.length ? sizes[(sizes.length - 1) >> 1] : 50;
+  const font = Math.max(W / 864 * 6 * 200 / 72, Math.min(W / 864 * 18 * 200 / 72, typical * scale / 3));
+  g.font = `bold ${Math.round(font)}px system-ui, sans-serif`; g.lineJoin = "round"; g.lineWidth = Math.max(2, font / 5);
+  points.forEach(([x, y], n) => { const X = (x + 0.5) * scale, Y = (y + 0.5) * scale + top; g.strokeStyle = "#000"; g.strokeText(String(n + 1), X, Y); g.fillStyle = "#fff"; g.fillText(String(n + 1), X, Y); });
+  return pngBytes(c);
+}
+
+// numpy.histogram_bin_edges(values, "auto"), with at most 30 bins as in the desktop app.
+function histogramEdges(values) {
+  const v = values.slice().sort((a, b) => a - b), n = v.length, lo = v[0], hi = v[n - 1];
+  const even = (k) => Array.from({ length: k + 1 }, (_, i) => lo + ((hi - lo) * i) / k);
+  if (hi === lo) return [lo - 0.5, lo + 0.5];
+  const sturges = (hi - lo) / (Math.log2(n) + 1), fd = 2 * (quantile(v, 0.75) - quantile(v, 0.25)) * n ** (-1 / 3);
+  const width = fd > 0 ? Math.min(fd, sturges) : sturges, k = Math.max(1, Math.ceil((hi - lo) / width));
+  return even(k + 1 > 31 ? 30 : k);
+}
+
+// The size distribution as in the desktop app: histogram, median (dashed) and 95th percentile (dotted) (size_distribution.png).
+// size: the figure in CSS pixels before the 2x scale (the ZIP's is the desktop's 5 x 3.4 inches at 150 dpi).
+async function sizeHistogram(values, label, highlight = null, size = [750, 510]) {
+  const v = values.filter(Number.isFinite), s = 2, W = size[0] * s, H = size[1] * s;
+  const c = new OffscreenCanvas(W, H), g = c.getContext("2d"), L = 70 * s, R = 20 * s, T = 34 * s, B = 52 * s;
+  g.fillStyle = "#fff"; g.fillRect(0, 0, W, H);
+  g.fillStyle = "#222"; g.textAlign = "center"; g.font = `${13 * s}px system-ui, sans-serif`;
+  g.fillText(`${v.length} specimens`, (L + W - R) / 2, 20 * s);
+  g.font = `${12 * s}px system-ui, sans-serif`; g.fillText(label, (L + W - R) / 2, H - 12 * s);
+  g.save(); g.translate(18 * s, (T + H - B) / 2); g.rotate(-Math.PI / 2); g.fillText("Number of specimens", 0, 0); g.restore();
+  if (!v.length) return pngBytes(c);
+  const edges = histogramEdges(v), k = edges.length - 1, counts = new Array(k).fill(0), lo = edges[0], hi = edges[k];
+  for (const x of v) { let i = Math.floor(((x - lo) / (hi - lo)) * k); if (i >= k) i = k - 1; while (i > 0 && x < edges[i]) i--; while (i < k - 1 && x >= edges[i + 1]) i++; counts[i]++; }
+  const top = Math.max(...counts), pad = (hi - lo) * 0.05, X = (x) => L + ((x - lo + pad) / (hi - lo + 2 * pad)) * (W - L - R), Y = (n) => H - B - (n / (top * 1.05)) * (H - T - B);
+  g.fillStyle = "#3cb4a0"; g.strokeStyle = "#fff"; g.lineWidth = 1.6;
+  counts.forEach((n, i) => { if (n) { g.fillRect(X(edges[i]), Y(n), X(edges[i + 1]) - X(edges[i]), H - B - Y(n)); g.strokeRect(X(edges[i]), Y(n), X(edges[i + 1]) - X(edges[i]), H - B - Y(n)); } });
+  const sorted = v.slice().sort((a, b) => a - b), median = quantile(sorted, 0.5), p95 = quantile(sorted, 0.95);
+  g.strokeStyle = "#404040"; g.lineWidth = 1.2 * s;
+  for (const [x, dash] of [[median, [6 * s, 4 * s]], [p95, [1.5 * s, 3 * s]]]) { g.setLineDash(dash); g.beginPath(); g.moveTo(X(x), T); g.lineTo(X(x), H - B); g.stroke(); }
+  g.setLineDash([]); g.strokeStyle = "#333"; g.lineWidth = 1 * s; g.beginPath(); g.moveTo(L, T); g.lineTo(L, H - B); g.lineTo(W - R, H - B); g.stroke();
+  g.fillStyle = "#222"; g.font = `${10 * s}px system-ui, sans-serif`; g.textBaseline = "top";
+  const step = niceStep((hi - lo) / 5); for (let t = Math.ceil(lo / step) * step; t <= hi + 1e-9; t += step) { g.fillText(fmtTick(t, step), X(t), H - B + 5 * s); g.beginPath(); g.moveTo(X(t), H - B); g.lineTo(X(t), H - B + 4 * s); g.stroke(); }
+  g.textAlign = "right"; g.textBaseline = "middle"; const ystep = Math.max(1, niceStep(top / 5));
+  for (let n = 0; n <= top; n += ystep) { g.fillText(String(n), L - 7 * s, Y(n)); g.beginPath(); g.moveTo(L - 4 * s, Y(n)); g.lineTo(L, Y(n)); g.stroke(); }
+  g.textAlign = "left"; g.font = `${10 * s}px system-ui, sans-serif`;
+  const key = [[`median ${sig4(median)}`, [6 * s, 4 * s], "#404040", 1.2], [`95th percentile ${sig4(p95)}`, [1.5 * s, 3 * s], "#404040", 1.2]];
+  if (Number.isFinite(highlight)) { // the selected specimen, in the review's highlight colour
+    g.setLineDash([]); g.strokeStyle = "#ffd900"; g.lineWidth = 2.5 * s; g.beginPath(); g.moveTo(X(highlight), T); g.lineTo(X(highlight), H - B); g.stroke();
+    key.push([`selected ${sig4(highlight)}`, [], "#ffd900", 2.5]);
+  }
+  g.fillStyle = "rgba(255,255,255,0.85)"; g.fillRect(W - R - 182 * s, T + 1 * s, 180 * s, key.length * 16 * s + 3 * s); g.fillStyle = "#222";
+  key.forEach(([text, dash, color, width], i) => { const y = T + 10 * s + i * 16 * s, x = W - R - 175 * s; g.setLineDash(dash); g.strokeStyle = color; g.lineWidth = width * s; g.beginPath(); g.moveTo(x, y); g.lineTo(x + 26 * s, y); g.stroke(); g.setLineDash([]); g.fillText(text, x + 32 * s, y); });
+  return pngBytes(c);
+}
+const niceStep = (raw) => { const p = 10 ** Math.floor(Math.log10(raw)), f = raw / p; return (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * p; };
+const fmtTick = (t, step) => (step >= 1 ? String(Math.round(t)) : t.toFixed(Math.max(0, -Math.floor(Math.log10(step)))));
+const sig4 = (x) => String(Number(x.toPrecision(4)));
+
+// The three automatic steps side by side, as the desktop app's plot_segmentation_steps (segmentation_steps.png):
+// A. U-Net interior and boundary probabilities, B. the box prompts, C. the masks SAM returned (after the nested rule).
+const TAB20 = [[31,119,180],[174,199,232],[255,127,14],[255,187,120],[44,160,44],[152,223,138],[214,39,40],[255,152,150],[148,103,189],[197,176,213],
+  [140,86,75],[196,156,148],[227,119,194],[247,182,210],[127,127,127],[199,199,199],[188,189,34],[219,219,141],[23,190,207],[158,218,229]];
+async function segmentationSteps(rgba, width, height, interior, boundary, boxes, masks, dropped) {
+  const panelW = 1000, scale = panelW / width, panelH = Math.round(height * scale), gap = 20, top = 46, bottom = 46;
+  const c = new OffscreenCanvas(3 * panelW + 2 * gap, panelH + top + bottom), g = c.getContext("2d");
+  g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+  const panel = (k, pixels, title) => {
+    const img = new OffscreenCanvas(width, height); img.getContext("2d").putImageData(new ImageData(pixels, width, height), 0, 0);
+    const x = k * (panelW + gap); g.imageSmoothingEnabled = true; g.drawImage(img, x, top, panelW, panelH);
+    g.fillStyle = "#111"; g.font = "26px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(title, x + panelW / 2, top / 2);
+    return x;
+  };
+  const blend = (out, p, [r, gg, b], a) => { out[p] = out[p] * (1 - a) + r * a; out[p + 1] = out[p + 1] * (1 - a) + gg * a; out[p + 2] = out[p + 2] * (1 - a) + b * a; };
+  // A
+  const A = new Uint8ClampedArray(rgba);
+  for (let i = 0; i < width * height; i++) {
+    const pi = interior[i], pb = boundary[i];
+    if (pb >= pi) blend(A, 4 * i, [255, 217, 0], 0.8 * pb); else blend(A, 4 * i, [0, 191, 166], 0.55 * pi);
+  }
+  panel(0, A, "A. U-Net prediction");
+  g.font = "22px system-ui, sans-serif"; g.textBaseline = "middle"; g.textAlign = "left";
+  [[[0, 191, 166], "Interior"], [[255, 217, 0], "Boundary"]].forEach(([[r, gg, b], name], i) => {
+    const x = panelW / 2 - 130 + i * 150, y = top + panelH + bottom / 2;
+    g.fillStyle = `rgb(${r},${gg},${b})`; g.fillRect(x, y - 9, 30, 18); g.fillStyle = "#222"; g.fillText(name, x + 40, y);
+  });
+  // B
+  const xB = panel(1, new Uint8ClampedArray(rgba), `B. ${boxes.length} box prompts for SAM`);
+  g.strokeStyle = "cyan"; g.lineWidth = 1.5;
+  for (const [x0, y0, x1, y1] of boxes) g.strokeRect(xB + (x0 + 0.5) * scale, top + (y0 + 0.5) * scale, (x1 - x0) * scale, (y1 - y0) * scale);
+  // C
+  const C = new Uint8ClampedArray(rgba);
+  masks.forEach((m, n) => { const col = TAB20[n % 20];
+    for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) if (m.data[y * m.w + x]) blend(C, ((y + m.y) * width + x + m.x) * 4, col, 0.45); });
+  panel(2, C, `C. ${masks.length} SAM masks${dropped ? ` (${dropped} nested mask${dropped !== 1 ? "s" : ""} dropped)` : ""}`);
+  return pngBytes(c);
+}
+
+// ---------- specimen crops ----------
+// Crop bounds as the desktop app's export_specimens: the outline's bounds widened by `padding` pixels,
+// with exclusive right and bottom edges, inside the image.
+function cropBounds(m, width, height, padding = 12) {
+  return [Math.max(0, m.x - 1 - padding), Math.max(0, m.y - 1 - padding), Math.min(width, m.x + m.w + padding + 1), Math.min(height, m.y + m.h + padding + 1)];
+}
+
+// The crop of the RGB image and its mask (255 inside) for one specimen.
+function cropPair(rgb, width, m, [x0, y0, x1, y1]) {
+  const w = x1 - x0, h = y1 - y0, crop = new Uint8Array(w * h * 3), mask = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) crop.set(rgb.subarray(((y + y0) * width + x0) * 3, ((y + y0) * width + x1) * 3), y * w * 3);
+  for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) if (m.data[y * m.w + x]) { const X = m.x + x - x0, Y = m.y + y - y0; if (X >= 0 && Y >= 0 && X < w && Y < h) mask[Y * w + X] = 255; }
+  return { w, h, crop, mask };
+}
+
+// The whole-image label mask: pixel value = foram_id, later specimens drawn over earlier ones.
+function labelImage16(masks, width, height) {
+  const out = new Uint16Array(width * height);
+  masks.forEach((m, n) => { for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) if (m.data[y * m.w + x]) out[(y + m.y) * width + x + m.x] = n + 1; });
+  return out;
+}
+
+async function sha256(bytes) {
+  return [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// foram_summary.csv as pandas writes it: counts as integers, names as text, statistics as Python floats.
+function summaryCSV(rows, pyFloat) {
+  const columns = summaryColumns(rows), text = new Set(["class", "image_ids"]);
+  const field = (v) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  const lines = [columns.join(",")];
+  for (const r of rows) lines.push(columns.map((c) => (c === "n_specimens" ? String(r[c]) : text.has(c) ? field(String(r[c] ?? "")) : pyFloat(r[c]))).join(","));
+  return lines.join("\n") + "\n";
+}
+
+// The all-specimens row, then one row per class when any specimen is tagged (as the desktop app does).
+function sampleSummary(rows) {
+  const all = summarize(rows);
+  if (!rows.some((r) => r.class)) return all;
+  return [{ class: "all specimens", ...all[0] }, ...summarize(rows, "class")];
+}
+
+/* ---- app.mjs ---- */
+// SEF in the browser, stage 2: detection, review (zoom, remove, add with a box, merge, split, fix with a brush,
+// class tags, undo), scale bar, and the export (measurements CSV, or the desktop app's whole ZIP).
+// Uses sef_core (detection), sef_measure (outlines, measurements), sef_scalebar, sef_edit and sef_export.
+
+const $ = (id) => document.getElementById(id);
+const COLORS = [[74, 222, 167], [255, 172, 80], [115, 173, 255], [234, 151, 226]];
+const SELECTED = [255, 215, 0];
+const DEFAULT_CLASSES = ["planktic", "benthic", "fragment", "other"];
+const CLASS_COLORS = [[0, 190, 170], [240, 130, 40], [90, 140, 255], [220, 90, 200], [150, 200, 60], [230, 70, 70], [150, 110, 230], [170, 120, 70], [60, 200, 230], [240, 200, 60]];
+const UNTAGGED_COLOR = [160, 160, 160], ADD_PAINT = [0, 200, 83], CUT_PAINT = [255, 23, 68];
+const APP_VERSION = "browser test build, stage 2", ORT_VERSION = "1.31.1", LOG_FORMAT = 1;
+const CLICK_TOLERANCE = 0.008, ZOOM_MIN_WINDOW_PX = 80, LARGE_SPECIMEN_RATIO = 10, EDGE_MARGIN_PX = 2;
+const TABLE_COLUMNS = [["area_mm2", "Area", "area"], ["perimeter_mm", "Perimeter", "length"], ["major_diameter_mm", "Major axis", "length"],
+  ["minor_diameter_mm", "Minor axis", "length"], ["max_feret_diameter_mm", "Max Feret", "length"], ["min_feret_diameter_mm", "Min Feret", "length"],
+  ["equivalent_diameter_mm", "Eq. diameter", "length"], ["aspect_ratio", "Aspect ratio", "ratio"], ["circularity", "Circularity", "ratio"],
+  ["roundness", "Roundness", "ratio"]];
+
+const S = { files: {}, sessions: {}, ep: null, image: null, feats: null, specimens: [], history: [], points: [], scaleSource: null,
+  bars: [], selected: null, view: null, busy: false, initialCount: 0, initial: new Set(), edits: {},
+  sizeFilters: [], segmentation: null, base: null, drag: null, classes: DEFAULT_CLASSES.slice(), tagClass: DEFAULT_CLASSES[0],
+  mergeFirst: null, fixing: null, imageFile: null, hashes: new Map(), detection: null, marked: new Set() };
+
+// ---------- small helpers ----------
+const plural = (n, word, many = word + "s") => `${n} ${n === 1 ? word : many}`;
+function numbersText(indices) { // [0, 1, 2, 5] -> "1-3, 6"
+  const n = [...indices].map((i) => i + 1).sort((a, b) => a - b), parts = [];
+  for (let i = 0; i < n.length; i++) { let j = i; while (j + 1 < n.length && n[j + 1] === n[j] + 1) j++; parts.push(j > i ? `${n[i]}-${n[j]}` : `${n[i]}`); i = j; }
+  return parts.join(", ");
+}
+function say(text, kind = "") { const el = $("status"); el.textContent = text; el.className = "card" + (kind ? " " + kind : ""); }
+function fail(text) { say(text, "error"); throw Object.assign(new Error(text), { shown: true }); }
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const num = (id) => { const v = $(id).value.trim(); if (v === "") return null; const x = Number(v); return Number.isFinite(x) ? x : NaN; };
+
+// ---------- models: downloaded from Hugging Face once and kept by the browser, or picked from this computer ----------
+// The files are pinned by size and SHA-256 (when known), so a changed file on the server is never used unnoticed.
+const MODEL_REPO = "Geogabriel/SegmentEveryForam-onnx", MODEL_REVISION = "31a10c804304e684b677dcdf87c505a96c6e39ce";
+const MODELS = {"unet": {"file": "unet.onnx", "bytes": 8658009, "sha256": "01d1abdd0026092f52c1f81477eaab634ba1132fb0599147cbccb7bf315a2ddb"}, "enc": {"file": "sam_encoder.onnx", "bytes": 134328901, "sha256": "444fdfcffdb9b89531b1f87451179ffdd6541abf92c0570904170e7891633039"}, "dec": {"file": "sam_decoder.onnx", "bytes": 20619506, "sha256": "fac31cc65ba24fc5ec5a27c6787f92f0b8a9d8a72c253e8c3faf7f1b500b1c97"}}; // role -> { file, bytes, sha256 }
+const MODEL_CACHE = "sef-models-v1", ROLES = ["unet", "enc", "dec"];
+const modelBase = new URLSearchParams(location.search).get("models") || `https://huggingface.co/${MODEL_REPO}/resolve/${MODEL_REVISION}/`;
+const modelUrl = (role) => new URL(MODELS[role].file, new URL(modelBase, location.href)).href;
+const totalMB = () => (ROLES.every((r) => MODELS[r].bytes) ? Math.round(ROLES.reduce((a, r) => a + MODELS[r].bytes, 0) / 1e6) : 165);
+
+function modelRole(name) {
+  const n = name.toLowerCase();
+  return n.includes("unet") ? "unet" : n.includes("encoder") ? "enc" : n.includes("decoder") ? "dec" : null;
+}
+async function openCache() { try { return self.caches ? await caches.open(MODEL_CACHE) : null; } catch { return null; } }
+async function cachedRoles() { const c = await openCache(); if (!c) return []; const out = []; for (const r of ROLES) if (await c.match(modelUrl(r))) out.push(r); return out; }
+async function downloadModel(role, report) { // with progress; checked against the pinned size and hash before it is kept
+  const url = modelUrl(role), response = await fetch(url, { mode: "cors" });
+  if (!response.ok) throw new Error(`Could not download ${MODELS[role].file} (HTTP ${response.status}).`);
+  const total = +response.headers.get("content-length") || MODELS[role].bytes || 0, reader = response.body.getReader(), chunks = [];
+  let got = 0;
+  for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); got += value.length; report(got, total); }
+  const bytes = new Uint8Array(got); let o = 0; for (const c of chunks) { bytes.set(c, o); o += c.length; }
+  if (MODELS[role].bytes && got !== MODELS[role].bytes) throw new Error(`${MODELS[role].file} arrived with ${got} bytes, not the expected ${MODELS[role].bytes}. Try again.`);
+  if (MODELS[role].sha256 && (await sha256(bytes)) !== MODELS[role].sha256) throw new Error(`${MODELS[role].file} does not match the expected file (SHA-256). Try again.`);
+  const c = await openCache(); if (c) try { await c.put(url, new Response(bytes, { headers: { "Content-Type": "application/octet-stream", "Content-Length": String(got) } })); } catch { /* full storage: works without keeping */ }
+  return bytes;
+}
+// The models' bytes, from the browser's store, Hugging Face or the files picked here; sent to the worker once.
+async function ensureModels() {
+  if (S.modelsSent) return;
+  const files = {}, info = {};
+  if (S.picked) {
+    for (const r of ROLES) { files[r] = await S.picked[r].arrayBuffer(); info[r] = { file: S.picked[r].name, bytes: S.picked[r].size, source: "picked from this computer" }; }
+  } else {
+    const c = await openCache(), done = {};
+    for (const r of ROLES) {
+      const hit = c && (await c.match(modelUrl(r)));
+      if (hit) { files[r] = await hit.arrayBuffer(); done[r] = files[r].byteLength; continue; }
+      files[r] = (await downloadModel(r, (got, total) => { done[r] = got;
+        const all = ROLES.reduce((a, k) => a + (done[k] || 0), 0);
+        say(`Downloading the models (first time only): ${(all / 1e6).toFixed(0)} of ${totalMB()} MB…`); })).buffer;
+    }
+    for (const r of ROLES) info[r] = { file: MODELS[r].file, bytes: files[r].byteLength, source: modelUrl(r) };
+  }
+  for (const r of ROLES) info[r].sha256 = await sha256(new Uint8Array(files[r]));
+  S.modelInfo = info;
+  await call("models", { files }, Object.values(files));
+  S.modelsSent = true; showModels();
+}
+async function showModels() {
+  if (S.picked) { $("models-note").textContent = `Using ${ROLES.map((r) => S.picked[r].name).join(", ")} from this computer.`; $("l-models").classList.add("ready"); return; }
+  const have = await cachedRoles();
+  $("models-note").textContent = have.length === 3 ? "Ready: kept in this browser from an earlier visit." :
+    `About ${totalMB()} MB, downloaded from Hugging Face the first time you detect specimens, then kept in this browser.`;
+  $("models-state").classList.toggle("ready", have.length === 3);
+}
+$("f-models").addEventListener("change", (e) => {
+  const picked = { ...(S.pickedPartial || {}) };
+  for (const f of e.target.files) { const role = modelRole(f.name); if (role) picked[role] = f; }
+  const have = ROLES.filter((r) => picked[r]);
+  if (have.length === 3) { S.picked = picked; S.pickedPartial = null; S.modelsSent = false; S.feats = false; showModels(); }
+  else { S.pickedPartial = picked; $("models-note").textContent = `Picked ${have.length} of 3. Choose unet.onnx, sam_encoder.onnx and sam_decoder.onnx together.`; }
+  refreshButtons();
+});
+for (const r of document.querySelectorAll("input[name=ep]")) r.addEventListener("change", () => { S.feats = false; });
+
+// ---------- the worker ----------
+const worker = new Worker(URL.createObjectURL(new Blob([document.getElementById("worker-src").textContent], { type: "text/javascript" })), { type: "module" });
+const pending = new Map(); let nextId = 0;
+worker.onmessage = (e) => { const { id, progress, result, error } = e.data, p = pending.get(id); if (!p) return;
+  if (progress !== undefined) { say(progress); return; }
+  pending.delete(id); error ? p.reject(Object.assign(new Error(error), {})) : p.resolve(result); };
+worker.onerror = (e) => { for (const p of pending.values()) p.reject(new Error(e.message || "The background worker stopped.")); pending.clear(); };
+function call(type, args, transfer = []) { return new Promise((resolve, reject) => { const id = nextId++; pending.set(id, { resolve, reject }); worker.postMessage({ id, type, args }, transfer); }); }
+const workerReady = call("init", { ortUrl: new URL(ORT_URL, location.href).href, wasmPaths: new URL(ORT_WASM, location.href).href, threads: Math.min(8, navigator.hardwareConcurrency || 4) })
+  .then((r) => { S.runtime = r; if (!r.webgpu) { document.querySelector("input[value=wasm]").checked = true; document.querySelector("input[value=webgpu]").disabled = true; } return r; });
+async function sessions() {
+  await workerReady; await ensureModels();
+  const device = document.querySelector("input[name=ep]:checked").value;
+  await call("load", { device }); S.ep = device;
+}
+showModels();
+
+// ---------- image ----------
+async function readImage(file) {
+  const bmp = await createImageBitmap(file, { imageOrientation: "none", colorSpaceConversion: "none", premultiplyAlpha: "none" });
+  const c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext("2d", { willReadFrequently: true });
+  g.drawImage(bmp, 0, 0);
+  const rgba = g.getImageData(0, 0, bmp.width, bmp.height).data, rgb = new Uint8Array(bmp.width * bmp.height * 3);
+  for (let i = 0, j = 0; i < rgba.length; i += 4, j += 3) { rgb[j] = rgba[i]; rgb[j + 1] = rgba[i + 1]; rgb[j + 2] = rgba[i + 2]; }
+  return { rgb, rgba, width: bmp.width, height: bmp.height, name: file.name };
+}
+async function useImage(file) {
+  if (!/\.(png|jpe?g)$/i.test(file.name)) fail("Choose a PNG or JPEG image (browsers cannot open TIFF files).");
+  S.image = await readImage(file);
+  if (S.feats) call("forget").catch(() => {});
+  S.imageFile = file; S.feats = false; S.specimens = []; S.history = []; S.selected = null; S.initialCount = 0; S.initial = new Set(); S.segmentation = null;
+  S.edits = {}; S.sizeFilters = []; S.mergeFirst = null; S.fixing = null; S.detection = null; S.marked = new Set(); S.classes = DEFAULT_CLASSES.slice(); renderClasses();
+  S.view = { x0: 0, y0: 0, x1: S.image.width, y1: S.image.height };
+  S.original = new OffscreenCanvas(S.image.width, S.image.height); // the photo without masks, for Compare with original
+  S.original.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(S.image.rgba), S.image.width, S.image.height), 0, 0);
+  S.bars = findScaleBars(S.image.rgb, S.image.height, S.image.width);
+  S.points = S.bars.length ? S.bars[0].points.map((p) => [...p]) : [];
+  S.scaleSource = S.bars.length ? "detected" : null;
+  $("sample").value = file.name.replace(/\.[^.]+$/, "");
+  $("l-image").classList.add("ready"); $("image-note").textContent = `${file.name}, ${S.image.width} × ${S.image.height} px`;
+  $("workspace").classList.remove("hidden");
+  rebuild();
+  say(S.bars.length ? `Found a printed scale bar (${S.bars[0].length_px.toFixed(1)} px, marked in yellow). Enter its length in µm, then click Detect specimens.`
+    : "No printed scale bar found: mark one with the Mark scale bar tool, or enter a known calibration. Then click Detect specimens.");
+  refreshButtons();
+}
+$("f-image").addEventListener("change", (e) => e.target.files[0] && guard(() => useImage(e.target.files[0])));
+for (const ev of ["dragover", "drop"]) document.addEventListener(ev, (e) => {
+  e.preventDefault();
+  if (ev === "drop" && e.dataTransfer.files[0]) guard(() => useImage(e.dataTransfer.files[0]));
+});
+
+// ---------- detection ----------
+$("detect").addEventListener("click", () => guard(detect));
+async function detect() {
+  if (!S.image) fail("Choose an image first.");
+  S.busy = true; refreshButtons();
+  const t0 = performance.now();
+  say("Loading the models…"); await tick();
+  await sessions();
+  const { rgb, width: W, height: H } = S.image, t1 = performance.now();
+  // Runs in the worker; a copy of the pixels goes there, so the page keeps its own.
+  const sam = await call("detect", { rgb: rgb.slice(), height: H, width: W });
+  const { prob, edge, tiles, boxes } = sam;
+  S.feats = true; // the encoding of this image is in the worker, for the box and point tools
+  const nested = removeNested(sam.specimens);
+  S.history = []; S.selected = null;
+  S.specimens = nested.kept.map((s) => ({ ...s, ring: traceRing(s.mask) }));
+  S.initialCount = S.specimens.length; S.initial = new Set(S.specimens.map((s) => s.mask));
+  // Kept for the segmentation-steps figure in the export.
+  S.detection = { prob, edge, boxes, masks: S.specimens.map((s) => s.mask), dropped: nested.removed.length }; S.marked = new Set();
+  S.edits = {}; S.sizeFilters = []; S.mergeFirst = null; S.fixing = null;
+  const seconds = sam.seconds, small = nested.removed.length - nested.groups;
+  S.segmentation = { source: "U-Net and SAM 2.1 box prompts", masks_from_models: sam.specimens.length, device: S.ep, sam_size: "tiny",
+    nested_masks_removed: small, merged_group_masks_removed: nested.groups, oversized_masks_dropped: sam.oversized, seconds: +seconds.toFixed(2),
+    detection_timing: { tiles, boxes: boxes.length, unet_s: +(seconds - (sam.ms.samEncode + sam.ms.samDecode) / 1000).toFixed(2),
+      sam_encode_s: +(sam.ms.samEncode / 1000).toFixed(2), sam_masks_s: +(sam.ms.samDecode / 1000).toFixed(2), model_loading_s: +((t1 - t0) / 1000).toFixed(2), threads: S.ep === "wasm" ? S.runtime.threads : undefined } };
+  rebuild();
+  let text = `Detected ${S.specimens.length} specimens with ${S.ep === "webgpu" ? "the graphics card (WebGPU)" : "the processor (WebAssembly)"} in ${seconds.toFixed(1)} s`;
+  if (small) text += ` (and dropped ${plural(small, "small mask")} lying inside larger ones)`;
+  if (nested.groups) text += `; ${plural(nested.groups, "mask")} covering a pile of touching specimens left out and the specimens inside kept`;
+  if (sam.oversized) text += `; ${plural(sam.oversized, "mask")} that spread far beyond the candidate specimen left out`;
+  const large = largeSpecimens();
+  if (large.length) text += `. Specimen${large.length > 1 ? "s" : ""} ${numbersText(large)} ${large.length > 1 ? "are" : "is"} more than ${LARGE_SPECIMEN_RATIO} times the median specimen area; check that each is one specimen`;
+  const onEdge = edgeSpecimens();
+  if (onEdge.length) text += `. ${plural(onEdge.length, "specimen")} ${onEdge.length > 1 ? "touch" : "touches"} the image edge (${numbersText(onEdge)}); their outlines are cut off, so consider Remove specimens on the image edge`;
+  say(text + ".");
+}
+function largeSpecimens() {
+  if (S.specimens.length < 3) return [];
+  const a = S.specimens.map((s) => s.mask.area).sort((p, q) => p - q), n = a.length, med = n % 2 ? a[(n - 1) / 2] : (a[n / 2 - 1] + a[n / 2]) / 2;
+  return S.specimens.map((s, i) => [s.mask.area, i]).filter(([v]) => v > LARGE_SPECIMEN_RATIO * med).map(([, i]) => i);
+}
+const edgeSpecimens = () => S.specimens.map((s, i) => [touchesEdge(s.ring, S.image.width, S.image.height, EDGE_MARGIN_PX), i]).filter(([e]) => e).map(([, i]) => i);
+
+// ---------- review ----------
+function remember() { S.marked = new Set(); S.history.push({ specimens: S.specimens.slice(), points: S.points.map((p) => [...p]), scaleSource: S.scaleSource, edits: { ...S.edits }, sizeFilters: S.sizeFilters.slice() }); if (S.history.length > 50) S.history.shift(); }
+function countEdit(kind, n = 1) { S.edits[kind] = (S.edits[kind] || 0) + n; }
+$("undo").addEventListener("click", () => guard(() => {
+  const last = S.history.pop(); if (!last) fail("Nothing to undo.");
+  Object.assign(S, last); S.selected = null; S.mergeFirst = null; if (S.fixing) endFix(); rebuild(); renderTagCounts(); say(`Undid the last edit; ${plural(S.specimens.length, "specimen")} in the current review.`);
+}));
+
+function pointToRing(x, y, ring) {
+  let best = Infinity;
+  for (let i = 0; i < ring.length - 1; i++) {
+    const [ax, ay] = ring[i], [bx, by] = ring[i + 1], dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
+    const t = L ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L)) : 0;
+    best = Math.min(best, Math.hypot(x - ax - t * dx, y - ay - t * dy));
+  }
+  return best;
+}
+function maskAt(x, y) { // topmost mask covering the pixel, else the nearest within the click tolerance
+  const px = Math.round(x), py = Math.round(y);
+  for (let i = S.specimens.length - 1; i >= 0; i--) {
+    const m = S.specimens[i].mask;
+    if (px >= m.x && py >= m.y && px < m.x + m.w && py < m.y + m.h && m.data[(py - m.y) * m.w + px - m.x]) return i;
+  }
+  const v = S.view, tol = CLICK_TOLERANCE * Math.max(v.x1 - v.x0, v.y1 - v.y0);
+  let best = null, bd = Infinity;
+  S.specimens.forEach((s, i) => {
+    const m = s.mask;
+    if (x < m.x - tol - 1 || x > m.x + m.w + tol || y < m.y - tol - 1 || y > m.y + m.h + tol) return;
+    const d = pointToRing(x, y, s.ring); if (d <= tol && d < bd) { bd = d; best = i; }
+  });
+  return best;
+}
+
+function parseNumbers(text, count) {
+  const numbers = new Set();
+  for (const part of (text || "").replace(/;/g, ",").replace(/ /g, ",").split(",")) {
+    if (!part) continue;
+    const [lo, hi] = part.split("-");
+    let a = Number(lo), b = Number(hi === undefined || hi === "" ? lo : hi);
+    if (!Number.isInteger(a) || !Number.isInteger(b) || part.split("-").length > 2) fail(`"${part}" is not a specimen number. Type numbers like 100, 101 or 5-7.`);
+    if (a > b) [a, b] = [b, a];
+    for (let k = a; k <= b; k++) numbers.add(k);
+  }
+  if (!numbers.size) fail("Type the numbers of the specimens to remove, for example 100, 101.");
+  const missing = [...numbers].filter((k) => k < 1 || k > count).sort((p, q) => p - q);
+  if (missing.length) fail(`There is no specimen ${numbersText(missing.map((k) => k - 1))}; the masks are numbered 1 to ${count}.`);
+  return [...numbers].sort((p, q) => p - q);
+}
+$("remove-numbers").addEventListener("click", () => guard(() => {
+  if (!S.specimens.length) fail("Detect specimens first.");
+  const numbers = parseNumbers($("numbers").value, S.specimens.length), drop = new Set(numbers.map((k) => k - 1));
+  remember(); S.specimens = S.specimens.filter((_, i) => !drop.has(i)); countEdit("removed_by_number", drop.size); S.selected = null;
+  $("numbers").value = ""; rebuild();
+  say(`Removed ${plural(drop.size, "specimen")} (${numbersText([...drop])}); ${plural(S.specimens.length, "specimen")} remain. The others are renumbered.`);
+}));
+$("remove-edge").addEventListener("click", () => guard(() => {
+  if (!S.specimens.length) fail("Detect specimens first.");
+  const edge = new Set(edgeSpecimens());
+  if (!edge.size) { say("No specimens touch the image edge."); return; }
+  remember(); S.specimens = S.specimens.filter((_, i) => !edge.has(i)); S.selected = null;
+  S.sizeFilters.push({ filter: "image_edge", margin_px: EDGE_MARGIN_PX, removed: edge.size }); rebuild();
+  say(`Removed ${plural(edge.size, "specimen")} touching the image edge (${numbersText([...edge])}); ${S.specimens.length} remain. Undo brings them back.`);
+}));
+
+// ---------- zoom ----------
+function zoomAt(x, y) {
+  const { width: W, height: H } = S.image, v = S.view;
+  const w = Math.max(ZOOM_MIN_WINDOW_PX, (v.x1 - v.x0) / 2), h = Math.max(ZOOM_MIN_WINDOW_PX * H / W, (v.y1 - v.y0) / 2);
+  const x0 = Math.min(Math.max(0, x - w / 2), W - w), y0 = Math.min(Math.max(0, y - h / 2), H - h);
+  S.view = { x0, y0, x1: x0 + w, y1: y0 + h }; draw();
+}
+$("zoom-out").addEventListener("click", () => {
+  if (!S.image) return;
+  const { width: W, height: H } = S.image, v = S.view, cx = (v.x0 + v.x1) / 2, cy = (v.y0 + v.y1) / 2;
+  const w = Math.min(W, (v.x1 - v.x0) * 2), h = Math.min(H, (v.y1 - v.y0) * 2), x0 = Math.min(Math.max(0, cx - w / 2), W - w), y0 = Math.min(Math.max(0, cy - h / 2), H - h);
+  S.view = { x0, y0, x1: x0 + w, y1: y0 + h }; draw();
+});
+$("whole").addEventListener("click", () => { if (S.image) { S.view = { x0: 0, y0: 0, x1: S.image.width, y1: S.image.height }; draw(); } });
+
+// ---------- clicks on the image ----------
+const canvas = $("view");
+function imagePoint(e) {
+  const r = canvas.getBoundingClientRect(), v = S.view;
+  return [v.x0 + ((e.clientX - r.left) / r.width) * (v.x1 - v.x0) - 0.5, v.y0 + ((e.clientY - r.top) / r.height) * (v.y1 - v.y0) - 0.5];
+}
+const tool = () => document.querySelector("input[name=tool]:checked").value;
+// An arrow, except a cross for the tools that need a precise point.
+for (const r of document.querySelectorAll("input[name=tool]")) r.addEventListener("change", () => {
+  canvas.classList.toggle("precise", ["box", "scale"].includes(tool()));
+  if (S.mergeFirst !== null) { S.mergeFirst = null; S.selected = null; rebuild(false); }
+  if (S.fixing && tool() !== "fix") endFix();
+  $("tag-panel").classList.toggle("hidden", tool() !== "tag");
+  if (tool() === "tag") renderTagCounts();
+});
+canvas.addEventListener("mousedown", (e) => {
+  if (S.fixing) { S.fixing.painting = true; paintAt(imagePoint(e), null); return; }
+  if (S.image && tool() === "box" && !S.busy) { S.drag = { a: imagePoint(e), b: imagePoint(e) }; draw(); }
+});
+canvas.addEventListener("mousemove", (e) => {
+  if (S.fixing) { const p = imagePoint(e); if (S.fixing.painting) paintAt(p, S.fixing.last); S.fixing.cursor = p; draw(); return; }
+  if (S.drag) { S.drag.b = imagePoint(e); draw(); }
+});
+canvas.addEventListener("mouseleave", () => { if (S.fixing) { S.fixing.cursor = null; draw(); } });
+window.addEventListener("mouseup", (e) => {
+  if (S.fixing) { S.fixing.painting = false; S.fixing.last = null; return; }
+  if (!S.drag) return;
+  const { a } = S.drag, b = imagePoint(e); S.drag = null;
+  guard(() => addWithBox(a, b));
+});
+canvas.addEventListener("click", (e) => {
+  if (!S.image || S.busy || tool() === "box" || S.fixing) return;
+  const [x, y] = imagePoint(e);
+  if (x < -0.5 || y < -0.5 || x > S.image.width - 0.5 || y > S.image.height - 0.5) return;
+  guard(() => onClick(tool(), x, y));
+});
+function onClick(mode, x, y) {
+  if (mode === "zoom") return zoomAt(x, y);
+  if (mode === "scale") return markScale(x, y);
+  if (mode === "add") return addWithPoint(x, y); // also when detection found nothing
+  if (!S.specimens.length) fail("Detect specimens first.");
+  const i = maskAt(x, y);
+  if (mode === "inspect") {
+    S.selected = i; rebuild(false);
+    if (i === null) { say("No specimen there."); return; }
+    const row = rows()[i], ppm = calibration();
+    say(ppm ? `Specimen ${i + 1}: area ${(row.area_mm2 * 1e6).toFixed(0)} µm², max Feret ${(row.max_feret_diameter_mm * 1e3).toFixed(1)} µm, min Feret ${(row.min_feret_diameter_mm * 1e3).toFixed(1)} µm, circularity ${row.circularity.toFixed(3)}.`
+      : `Specimen ${i + 1}: area ${(row.area_mm2 / 1e6).toFixed(0)} px², max Feret ${(row.max_feret_diameter_mm / 1e3).toFixed(1)} px. Set the scale to see sizes in µm.`);
+    return;
+  }
+  if (mode === "merge") return mergeClick(i);
+  if (mode === "split") return splitClick(i);
+  if (mode === "fix") return startFix(i);
+  if (mode === "tag") return tagClick(i);
+  if (mode === "remove") {
+    if (i === null) fail("Click inside the mask you want to remove.");
+    remember(); S.specimens.splice(i, 1); S.selected = null; rebuild();
+    say(`Removed specimen ${i + 1}; ${plural(S.specimens.length, "specimen")} in the current review.`);
+  }
+}
+// "Add a missed specimen": SAM's outline of the specimen under one click (one_point_prompt).
+async function addWithPoint(x, y) {
+  const { width: W, height: H } = S.image, px = Math.round(x), py = Math.round(y);
+  const covered = S.specimens.some(({ mask: m }) => px >= m.x && py >= m.y && px < m.x + m.w && py < m.y + m.h && m.data[(py - m.y) * m.w + px - m.x]);
+  if (covered) fail("Click an unmasked specimen to add it.");
+  if (!S.feats) fail("Detect specimens first: adding uses the image encoding made then.");
+  S.busy = true; refreshButtons(); say("Outlining the specimen…"); await tick();
+  const r = await call("point", { x, y, height: H, width: W }), m = r && r.mask;
+  if (!m || m.area < 3) fail("SAM did not find a specimen at that point. Try the box tool instead.");
+  if (!(px >= m.x && py >= m.y && px < m.x + m.w && py < m.y + m.h && m.data[(py - m.y) * m.w + px - m.x])) fail("SAM did not find a specimen containing that point.");
+  remember(); S.specimens.push({ score: r.score, box: [m.x, m.y, m.x + m.w - 1, m.y + m.h - 1], mask: m, ring: traceRing(m) });
+  S.selected = S.specimens.length - 1; rebuild();
+  say(`${plural(S.specimens.length, "specimen")} in the current review. If SAM outlined only part of the specimen, click Undo and use Add a specimen with a box.`);
+}
+async function addWithBox(a, b) {
+  const { width: W, height: H } = S.image;
+  const box = [Math.max(0, Math.min(a[0], b[0])), Math.max(0, Math.min(a[1], b[1])), Math.min(W - 1, Math.max(a[0], b[0])), Math.min(H - 1, Math.max(a[1], b[1]))].map(Math.round);
+  if (box[2] - box[0] < 4 || box[3] - box[1] < 4) { draw(); fail("Drag a box around the specimen (press, drag and release)."); }
+  if (!S.feats) fail("Detect specimens first: the box tool uses the image encoding made then.");
+  S.busy = true; refreshButtons(); say("Outlining the specimen in the box…"); await tick();
+  const r = await call("box", { box, height: H, width: W });
+  if (!r || r.mask.area < 3) fail("SAM found no specimen in that box. Try a slightly larger box.");
+  remember(); S.specimens.push({ score: r.score, box, mask: r.mask, ring: traceRing(r.mask) });
+  S.selected = S.specimens.length - 1; rebuild();
+  say(`Added specimen ${S.specimens.length}; ${plural(S.specimens.length, "specimen")} in the current review.`);
+}
+
+// ---------- merge, split, fix, tag ----------
+const anyTagged = () => S.specimens.some((s) => s.tag);
+// Masks made from others keep the class of the first tagged one they came from.
+const carryTag = (olds, piece) => { const tag = olds.map((s) => s.tag).find(Boolean); return tag ? { ...piece, tag } : piece; };
+const specimen = (mask) => ({ score: null, box: [mask.x, mask.y, mask.x + mask.w - 1, mask.y + mask.h - 1], mask, ring: traceRing(mask) });
+const listText = (numbers) => (numbers.length === 1 ? numbers[0] : numbers.slice(0, -1).join(", ") + " and " + numbers[numbers.length - 1]);
+
+function mergeClick(i) {
+  if (i === null) fail("Click inside a mask to merge it.");
+  const first = S.mergeFirst;
+  if (first === null || first === i) {
+    if (first === i) { S.mergeFirst = S.selected = null; rebuild(false); say("Merge cancelled."); return; }
+    S.mergeFirst = S.selected = i; rebuild(false); say(`Specimen ${i + 1} selected. Click the mask to merge into it.`); return;
+  }
+  const merged = mergeMasks(S.specimens[first].mask, S.specimens[i].mask);
+  if (!merged) { S.mergeFirst = S.selected = null; rebuild(false); fail("Those masks are too far apart to merge. Use the brush to join them: choose Fix a mask (brush and eraser)."); }
+  remember();
+  const [keep, drop] = [Math.min(first, i), Math.max(first, i)];
+  S.specimens[keep] = carryTag([S.specimens[first], S.specimens[i]], specimen(merged));
+  S.specimens.splice(drop, 1); countEdit("merged");
+  S.mergeFirst = null; S.selected = keep; rebuild();
+  say(`Merged specimens ${first + 1} and ${i + 1} into specimen ${keep + 1}. ${plural(S.specimens.length, "specimen")} in the current review.`);
+}
+
+function splitClick(i) {
+  if (i === null) fail("Click inside the mask you want to split.");
+  const pieces = splitMask(S.specimens[i].mask);
+  if (!pieces.length) fail(`No narrow neck found in specimen ${i + 1}, so it was not split. To cut it by hand, use Fix a mask (brush and eraser) and paint a red line where it should be cut.`);
+  remember();
+  const old = S.specimens[i];
+  S.specimens[i] = carryTag([old], specimen(pieces[0]));
+  for (const p of pieces.slice(1)) S.specimens.push(carryTag([old], specimen(p)));
+  countEdit("split"); countEdit("split_off", pieces.length - 1);
+  S.selected = null; rebuild();
+  const n = S.specimens.length, numbers = pieces.slice(1).map((_, k) => String(n - pieces.length + 2 + k));
+  say(`Split specimen ${i + 1} into ${pieces.length}; the new piece${numbers.length > 1 ? "s are" : " is"} specimen ${listText(numbers)}. ${plural(n, "specimen")} in the current review. If the cut is wrong, click Undo.`);
+}
+
+function startFix(i) {
+  if (i === null) fail("Click inside the mask you want to fix.");
+  const { width: W, height: H } = S.image, m = S.specimens[i].mask;
+  const pad = Math.max(40, 0.4 * Math.max(m.w, m.h)), x0 = Math.max(0, Math.trunc(m.x - 0.5 - pad)), y0 = Math.max(0, Math.trunc(m.y - 0.5 - pad));
+  const x1 = Math.min(W, Math.ceil(m.x + m.w - 0.5 + pad)), y1 = Math.min(H, Math.ceil(m.y + m.h - 0.5 + pad)), w = x1 - x0, h = y1 - y0;
+  S.fixing = { index: i, mask: m, bounds: [x0, y0, x1, y1], add: new Uint8Array(w * h), cut: new Uint8Array(w * h), view: S.view, overlay: new OffscreenCanvas(w, h) };
+  S.view = { x0, y0, x1, y1 }; S.selected = i;
+  $("fix-panel").classList.remove("hidden"); canvas.classList.add("paint"); rebuild(false);
+  say(`Specimen ${i + 1} is open for fixing. Paint green to add to the mask and red to cut it away, then click Apply fix.`);
+}
+function endFix() {
+  if (!S.fixing) return;
+  S.view = S.fixing.view; S.fixing = null;
+  $("fix-panel").classList.add("hidden"); canvas.classList.remove("paint"); draw();
+}
+const brush = () => +$("brush").value;
+$("brush").addEventListener("input", () => { $("brush-px").textContent = brush(); draw(); });
+function paintAt([x, y], last) { // stamp the brush along the stroke from the last point
+  const f = S.fixing, [x0, y0, x1, y1] = f.bounds, w = x1 - x0, h = y1 - y0, r = brush() / 2, add = document.querySelector("input[name=paint]:checked").value === "add";
+  const [on, off] = add ? [f.add, f.cut] : [f.cut, f.add], from = last || [x, y], steps = Math.max(1, Math.ceil(Math.hypot(x - from[0], y - from[1]) / Math.max(0.5, r / 2)));
+  for (let s = 0; s <= steps; s++) {
+    const cx = from[0] + ((x - from[0]) * s) / steps - x0, cy = from[1] + ((y - from[1]) * s) / steps - y0;
+    for (let py = Math.max(0, Math.floor(cy - r)); py <= Math.min(h - 1, Math.ceil(cy + r)); py++)
+      for (let px = Math.max(0, Math.floor(cx - r)); px <= Math.min(w - 1, Math.ceil(cx + r)); px++)
+        if ((px - cx) ** 2 + (py - cy) ** 2 <= Math.max(r * r, 0.25)) { on[py * w + px] = 1; off[py * w + px] = 0; }
+  }
+  f.last = [x, y];
+  const img = new ImageData(w, h), d = img.data;
+  for (let i = 0; i < w * h; i++) { const c = f.add[i] ? ADD_PAINT : f.cut[i] ? CUT_PAINT : null; if (c) { d[4 * i] = c[0]; d[4 * i + 1] = c[1]; d[4 * i + 2] = c[2]; d[4 * i + 3] = 150; } }
+  f.overlay.getContext("2d").putImageData(img, 0, 0); draw();
+}
+$("fix-clear").addEventListener("click", () => { if (S.fixing) { S.fixing.add.fill(0); S.fixing.cut.fill(0); S.fixing.overlay.getContext("2d").clearRect(0, 0, S.fixing.overlay.width, S.fixing.overlay.height); draw(); } });
+$("fix-cancel").addEventListener("click", () => { endFix(); say("Fix cancelled; the mask is unchanged."); });
+$("fix-apply").addEventListener("click", () => guard(applyFix));
+function applyFix() {
+  const f = S.fixing; if (!f) fail("Choose Fix a mask (brush and eraser) and click a mask first.");
+  const i = f.index;
+  if (S.specimens[i]?.mask !== f.mask) { endFix(); fail("The masks changed since this one was opened. Click the mask again."); }
+  if (!f.add.some(Boolean) && !f.cut.some(Boolean)) fail("Paint on the mask first: green adds to it, red cuts it away.");
+  const [x0, y0, x1, y1] = f.bounds, w = x1 - x0, h = y1 - y0;
+  const pieces = applyPaint(f.mask, { x: x0, y: y0, w, h, data: f.add }, { x: x0, y: y0, w, h, data: f.cut });
+  if (!pieces.length) fail("That would remove the whole mask. Use Remove a mask instead.");
+  remember();
+  const old = S.specimens[i];
+  S.specimens[i] = carryTag([old], specimen(pieces[0]));
+  for (const p of pieces.slice(1)) S.specimens.push(carryTag([old], specimen(p)));
+  countEdit("fixed"); if (pieces.length > 1) countEdit("split_off", pieces.length - 1);
+  endFix(); S.selected = i; rebuild();
+  const n = S.specimens.length, numbers = pieces.slice(1).map((_, k) => String(n - pieces.length + 2 + k));
+  let text = `Updated specimen ${i + 1}.`;
+  if (numbers.length === 1) text += ` The cut left 2 pieces, so the other one became specimen ${numbers[0]}.`;
+  else if (numbers.length) text += ` The cut left ${pieces.length} pieces, so the others became specimens ${listText(numbers)}.`;
+  say(`${text} ${plural(n, "specimen")} in the current review.`);
+}
+
+function classColor(name) { const k = S.classes.indexOf(name); return CLASS_COLORS[(k < 0 ? S.classes.length : k) % CLASS_COLORS.length]; }
+function renderClasses() {
+  if (!S.classes.includes(S.tagClass)) S.tagClass = S.classes[0];
+  $("classes").innerHTML = S.classes.map((c) => { const [r, g, b] = classColor(c);
+    return `<label><input type="radio" name="tag-class" value="${c.replace(/"/g, "&quot;")}"${c === S.tagClass ? " checked" : ""}><span class="swatch" style="background:rgb(${r},${g},${b})"></span>${c.replace(/</g, "&lt;")}</label>`; }).join("");
+  for (const r of document.querySelectorAll("input[name=tag-class]")) r.addEventListener("change", () => { S.tagClass = r.value; });
+}
+function tagCountsText() {
+  const tags = S.specimens.map((s) => s.tag || null), parts = S.classes.map((c) => [c, tags.filter((t) => t === c).length]).filter(([, n]) => n).map(([c, n]) => `${c} ${n}`);
+  return `Tagged so far: ${parts.length ? parts.join(", ") : "none"}; ${tags.filter((t) => !t).length} untagged.`;
+}
+function renderTagCounts() { $("tag-counts").textContent = S.specimens.length ? tagCountsText() : ""; }
+$("add-class").addEventListener("click", () => guard(() => {
+  const name = $("new-class").value.trim(); if (!name) fail("Type a class name first.");
+  const existing = S.classes.find((c) => c.toLowerCase() === name.toLowerCase());
+  if (existing) { S.tagClass = existing; renderClasses(); say(`"${existing}" is already a class.`); return; }
+  S.classes.push(name); S.tagClass = name; $("new-class").value = ""; renderClasses();
+  say(`Added the class "${name}". Click masks to tag them.`);
+}));
+function tagClick(i) {
+  const name = S.tagClass; if (!name) fail("Choose a class to tag with.");
+  if (i === null) fail("Click inside a mask to tag it.");
+  remember();
+  const s = S.specimens[i];
+  // A new object, so Undo brings the old tag back.
+  if (s.tag === name) { const { tag, ...rest } = s; void tag; S.specimens[i] = rest; } else S.specimens[i] = { ...s, tag: name };
+  S.selected = null; rebuild(); renderTagCounts();
+  say(`Specimen ${i + 1} ${s.tag === name ? `is no longer tagged ${name}` : `tagged ${name}`}. ${tagCountsText()}`);
+}
+
+// ---------- filter by measurement (as the desktop app: specimens outside the range are outlined in red first) ----------
+function filterValues() { // values of one table column, in the table's units, and the unit
+  const column = $("filter-choice").value, kind = TABLE_COLUMNS.find(([c]) => c === column)[2], ppm = calibration();
+  const f = ppm || kind === "ratio" ? 1 : kind === "area" ? 1e-6 : 1e-3;
+  return { column, kind, values: rows().map((r) => r[column] * f), unit: { area: ppm ? "mm²" : "px²", length: ppm ? "mm" : "px", ratio: "" }[kind] };
+}
+const outsideRange = (values, lo, hi) => values.map((v, i) => [v, i]).filter(([v]) => (lo !== null && v < lo) || (hi !== null && v > hi)).map(([, i]) => i);
+function previewFilter() {
+  if (!S.specimens.length || !$("filter-choice").value) return;
+  const lo = num("filter-low"), hi = num("filter-high");
+  if (lo !== null && hi !== null && lo > hi) fail("The lower limit is above the upper limit.");
+  const { values, unit } = filterValues(), outside = outsideRange(values, lo, hi), name = $("filter-choice").selectedOptions[0].textContent;
+  S.marked = new Set(outside); rebuild(false);
+  const bounds = `${name} from ${lo === null ? "–" : lo} to ${hi === null ? "–" : hi} ${unit}`.trim();
+  say(outside.length ? `${plural(outside.length, "specimen")} outside ${bounds}, outlined in red: ${numbersText(outside)}. Click Remove specimens outside the range to delete them.` : `All ${values.length} specimens are within ${bounds}.`);
+}
+$("filter-choice").addEventListener("change", () => guard(() => {
+  if (!S.specimens.length || !$("filter-choice").value) return;
+  const { kind, values } = filterValues(), d = kind === "area" ? 5 : 4, step = 10 ** d, v = values.filter(Number.isFinite);
+  // Round outwards, so the filled range keeps every specimen until it is narrowed.
+  $("filter-low").value = String(+(Math.floor(Math.min(...v) * step) / step).toFixed(d)); $("filter-high").value = String(+(Math.ceil(Math.max(...v) * step) / step).toFixed(d));
+  previewFilter();
+}));
+for (const id of ["filter-low", "filter-high"]) $(id).addEventListener("input", () => guard(previewFilter));
+$("filter-apply").addEventListener("click", () => guard(() => {
+  if (!S.specimens.length) fail("Detect specimens first.");
+  if (!$("filter-choice").value) fail("Choose a measurement to filter by.");
+  const lo = num("filter-low"), hi = num("filter-high");
+  if (lo === null && hi === null) fail("Enter a lower limit, an upper limit, or both.");
+  if (lo !== null && hi !== null && lo > hi) fail("The lower limit is above the upper limit.");
+  const { column, values, unit } = filterValues(), outside = new Set(outsideRange(values, lo, hi)), name = $("filter-choice").selectedOptions[0].textContent;
+  if (!outside.size) { S.marked = new Set(); rebuild(false); say(`No specimens are outside that range of ${name}.`); return; }
+  remember(); S.specimens = S.specimens.filter((_, i) => !outside.has(i)); S.selected = null;
+  S.sizeFilters.push({ measurement: column, min: lo, max: hi, unit, removed: outside.size }); rebuild();
+  say(`Removed ${plural(outside.size, "specimen")} outside the range of ${name}; ${S.specimens.length} remain. Undo brings them back.`);
+}));
+
+$("remove-small").addEventListener("click", () => guard(() => {
+  if (!S.specimens.length) fail("Detect specimens first.");
+  const min = num("min-size"); if (!(min > 0)) fail("Enter a minimum size above 0 µm.");
+  const ppm = calibration(); if (!ppm) fail("Set the scale first: mark the scale bar and enter its length, or enter a known calibration.");
+  const small = new Set(rows().map((r, i) => [r.equivalent_diameter_mm * 1000, i]).filter(([d]) => d < min).map(([, i]) => i));
+  if (!small.size) { say(`No specimens are smaller than ${min} µm (equivalent diameter).`); return; }
+  remember(); S.specimens = S.specimens.filter((_, i) => !small.has(i)); S.selected = null;
+  S.sizeFilters.push({ min_equivalent_diameter_um: min, removed: small.size }); rebuild();
+  say(`Removed ${plural(small.size, "specimen")} smaller than ${min} µm (equivalent diameter); ${S.specimens.length} remain. Undo brings them back.`);
+}));
+
+// ---------- scale ----------
+function markScale(x, y) {
+  const clicked = [x, y], [sx, sy] = snapToScaleBar(S.bars, x, y), snapped = sx !== x || sy !== y;
+  S.scaleSource = snapped ? "clicked, snapped to the bar end" : "clicked";
+  remember();
+  if (S.points.length !== 1) { S.points = [[sx, sy]]; say((snapped ? "Snapped to the end of the scale bar. " : "") + "Click the other end of the scale bar."); }
+  else if (sx === S.points[0][0] && sy === S.points[0][1]) { S.history.pop(); fail("Choose a different point for the other end of the scale bar."); }
+  else { S.points.push([sx, sy]); say((snapped ? "Snapped to the end of the scale bar. " : "") + `Scale bar spans ${barPx().toFixed(1)} pixels. Enter its printed length in µm.`); checkScaleLength(); }
+  rebuild(false);
+  void clicked;
+}
+const barPx = () => (S.points.length === 2 ? Math.hypot(S.points[1][0] - S.points[0][0], S.points[1][1] - S.points[0][1]) : null);
+function calibration() { // pixels per metre, or null
+  const known = num("known"), um = num("scale-um");
+  if (known && known > 0) return known * 1e6;
+  if (S.points.length === 2 && um && um > 0) return barPx() / (um * 1e-6);
+  return null;
+}
+function checkScaleLength() {
+  const um = num("scale-um");
+  if (S.points.length === 2 && um && Math.abs(um - barPx()) < 1)
+    $("scale-warn").textContent = `${um} µm is the scale bar's length in pixels. Enter the length printed on the bar instead (for example 500). If the bar really is labelled ${um} µm, ignore this message.`;
+  else $("scale-warn").textContent = "";
+}
+for (const id of ["scale-um", "known"]) $(id).addEventListener("input", () => { checkScaleLength(); renderTable(); renderScale(); });
+
+// ---------- measurements ----------
+function rows(ppm = calibration() || 1, meta = { image_id: "", sample_id: "", species: "", depth_ccsf: null, Age_Ma: null }) {
+  const out = foramRows(S.specimens.map((s) => s.ring), ppm, meta, S.image.width, S.image.height);
+  if (anyTagged()) out.forEach((r, i) => { r.class = S.specimens[i].tag || ""; });
+  return out;
+}
+// The CSV's columns: a class column after foram_id once any specimen is tagged, as in the desktop app.
+const csvColumns = () => (anyTagged() ? [...COLUMNS.slice(0, COLUMNS.indexOf("foram_id") + 1), "class", ...COLUMNS.slice(COLUMNS.indexOf("foram_id") + 1)] : COLUMNS);
+function renderTable() {
+  const table = $("table");
+  if (!S.image || !S.specimens.length) { table.innerHTML = ""; $("table-note").textContent = ""; renderSummary(); return; }
+  const ppm = calibration(), data = rows(), edge = new Set(edgeSpecimens());
+  const unit = { area: ppm ? " (mm²)" : " (px²)", length: ppm ? " (mm)" : " (px)", ratio: "" };
+  const tagged = anyTagged(), head = ["#", ...(tagged ? ["Class"] : []), ...(edge.size ? ["Edge"] : []), ...TABLE_COLUMNS.map(([, n, k]) => n + unit[k])];
+  const fmt = (v, k) => (k === "ratio" ? v.toFixed(3) : ppm ? v.toFixed(k === "area" ? 5 : 4) : (k === "area" ? v / 1e6 : v / 1e3).toFixed(k === "area" ? 0 : 1));
+  table.innerHTML = `<thead><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>` +
+    data.map((r, i) => `<tr data-i="${i}"${i === S.selected ? ' class="sel"' : ""}><td>${i + 1}</td>${tagged ? `<td style="text-align:left">${(r.class || "").replace(/</g, "&lt;")}</td>` : ""}${edge.size ? `<td>${edge.has(i) ? "yes" : ""}</td>` : ""}${TABLE_COLUMNS.map(([c, , k]) => `<td>${fmt(r[c], k)}</td>`).join("")}</tr>`).join("") + "</tbody>";
+  $("table-note").textContent = ppm ? "" : "Sizes are in pixels until the scale is set.";
+  renderSummary();
+}
+// ---------- summary and size distribution (as the desktop app's, for all specimens or one class) ----------
+const ALL_SPECIMENS = "All specimens";
+function renderSummary() {
+  const table = $("summary"), pick = $("summary-group");
+  if (!S.image || !S.specimens.length) { table.innerHTML = ""; $("histogram").removeAttribute("src"); $("summary-title").textContent = "Summary"; return; }
+  const ppm = calibration(), data = rows(), tags = S.specimens.map((s) => s.tag || null);
+  const present = S.classes.filter((c) => tags.includes(c)), groups = [ALL_SPECIMENS, ...present, ...(present.length && tags.includes(null) ? ["Untagged"] : [])];
+  const group = groups.includes(pick.value) ? pick.value : ALL_SPECIMENS;
+  pick.innerHTML = groups.map((g) => `<option${g === group ? " selected" : ""}>${g.replace(/</g, "&lt;")}</option>`).join("");
+  const idx = data.map((_, i) => i).filter((i) => group === ALL_SPECIMENS || tags[i] === (group === "Untagged" ? null : group));
+  const subset = idx.map((i) => data[i]), n = subset.length;
+  $("summary-title").textContent = `Summary of ${plural(n, "specimen")}${group !== ALL_SPECIMENS ? ` (${group})` : ""}${ppm ? "" : " (pixels until the scale is set)"}`;
+  // Mean, SD, median and 95th percentile of each column of the measurement table, rounded as on the desktop.
+  const unit = { area: ppm ? " (mm²)" : " (px²)", length: ppm ? " (mm)" : " (px)", ratio: "" };
+  const scaleOf = (k) => (ppm || k === "ratio" ? 1 : k === "area" ? 1e-6 : 1e-3);
+  const body = TABLE_COLUMNS.map(([c, name, k]) => {
+    const v = subset.map((r) => r[c] * scaleOf(k)).filter(Number.isFinite).sort((a, b) => a - b), d = k === "ratio" ? 3 : ppm ? (k === "area" ? 5 : 4) : 1;
+    const mean = v.reduce((a, b) => a + b, 0) / v.length, sd = v.length > 1 ? Math.sqrt(v.reduce((a, b) => a + (b - mean) ** 2, 0) / (v.length - 1)) : NaN;
+    const q = (p) => { const pos = (v.length - 1) * p, lo = Math.floor(pos); return v[lo] + (v[Math.ceil(pos)] - v[lo]) * (pos - lo); };
+    const f = (x) => (v.length && Number.isFinite(x) ? x.toFixed(d) : "");
+    return `<tr><td>${name}${unit[k]}</td><td>${f(mean)}</td><td>${f(sd)}</td><td>${f(q(0.5))}</td><td>${f(q(0.95))}</td></tr>`;
+  });
+  table.innerHTML = "<thead><tr><th>Measurement</th><th>Mean</th><th>SD</th><th>Median</th><th>95th pct.</th></tr></thead><tbody>" + body.join("") + "</tbody>";
+  // Size distribution: µm once calibrated, pixels before; the selected specimen marked when it is in the group.
+  const column = $("hist-choice").value, factor = ppm ? 1000 : 1e-3, name = $("hist-choice").selectedOptions[0].textContent;
+  const values = subset.map((r) => r[column] * factor), hi = idx.indexOf(S.selected);
+  const job = (S.histJob = (S.histJob || 0) + 1);
+  sizeHistogram(values, `${name} (${ppm ? "µm" : "px"})`, hi >= 0 ? values[hi] : null, [500, 360]).then((png) => {
+    if (job !== S.histJob) return; // a newer one is on its way
+    const old = $("histogram").src; $("histogram").src = URL.createObjectURL(new Blob([png], { type: "image/png" })); if (old.startsWith("blob:")) URL.revokeObjectURL(old);
+  });
+}
+for (const id of ["summary-group", "hist-choice"]) $(id).addEventListener("change", renderSummary);
+
+$("table").addEventListener("click", (e) => { const tr = e.target.closest("tr[data-i]"); if (tr) { S.selected = +tr.dataset.i; rebuild(false); } });
+
+function exportSetup() { // calibration, metadata, file-safe sample name and the measurement rows
+  if (!S.specimens.length) fail("Detect specimens and keep at least one before exporting.");
+  const ppm = calibration();
+  if (!ppm) fail(S.points.length === 2 ? "Enter the scale bar's printed length in µm (or a known calibration) before exporting." : "Mark both scale-bar endpoints or enter a known calibration before exporting.");
+  const imageId = S.image.name.replace(/\.[^.]+$/, ""), sample = $("sample").value.trim() || imageId;
+  const value = (id) => { const v = $(id).value.trim(); if (v === "") return null; const x = Number(v); return Number.isFinite(x) ? x : v; };
+  const meta = { image_id: imageId, sample_id: sample, species: $("species").value.trim(), depth_ccsf: value("depth"), Age_Ma: value("age") };
+  const safe = sample.replace(/[^\w.-]+/g, "_").replace(/^[._]+|[._]+$/g, "") || "sample";
+  return { ppm, meta, safe, data: rows(ppm, meta) };
+}
+function download(bytes, name, type) {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([bytes], { type })); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+function exportCSV() {
+  const { ppm, safe, data } = exportSetup(), csv = toCSV(data, csvColumns());
+  download(csv, `SEF_${safe}_foram_data.csv`, "text/csv");
+  say(`Saved SEF_${safe}_foram_data.csv: ${plural(S.specimens.length, "specimen")}, ${(ppm * 1e-6).toFixed(4)} px per µm.`);
+  return csv;
+}
+
+async function fileHash(file) {
+  if (!S.hashes.has(file)) S.hashes.set(file, await sha256(new Uint8Array(await file.arrayBuffer())));
+  return S.hashes.get(file);
+}
+function reviewCounts() { // as the desktop app's review_counts: masks are compared by identity
+  const kept = S.specimens.filter((s) => S.initial.has(s.mask)).length;
+  return { masks_after_segmentation: S.initial.size, kept_from_segmentation: kept, added_by_hand: S.specimens.length - kept, removed: S.initial.size - kept, exported: S.specimens.length };
+}
+async function processingLog(ppm, meta, n) {
+  const review = { ...reviewCounts(), size_filters: S.sizeFilters, mask_edits: { ...S.edits } };
+  if (anyTagged()) {
+    const tags = S.specimens.map((s) => s.tag || null), counts = {};
+    for (const c of S.classes) { const k = tags.filter((t) => t === c).length; if (k) counts[c] = k; }
+    review.classes = { defined: S.classes.slice(), counts, untagged: tags.filter((t) => !t).length };
+  }
+  const known = num("known");
+  const calibrationLog = known && known > 0 ? { method: "known calibration" } : { method: "scale bar", scale_bar_endpoints_px: S.points.map((p) => [...p]),
+    scale_bar_length_px: +barPx().toFixed(2), scale_bar_length_um: num("scale-um"), scale_bar_marked: S.scaleSource || "clicked" };
+  Object.assign(calibrationLog, { pixels_per_meter: ppm, pixels_per_um: ppm * 1e-6 });
+  const models = {};
+  for (const [role, key] of [["unet", "unet"], ["sam_encoder", "enc"], ["sam_decoder", "dec"]])
+    if (S.modelInfo && S.modelInfo[key]) models[role] = { ...S.modelInfo[key] };
+  if (Object.keys(models).length) models.device = S.ep;
+  const log = { log_format: LOG_FORMAT, created: new Date().toISOString().replace(/\.\d+Z$/, "+00:00"),
+    software: { segmenteveryforam: APP_VERSION, onnxruntime_web: ORT_VERSION, browser: navigator.userAgent }, interface: "browser",
+    image: { file: S.image.name, width: S.image.width, height: S.image.height, sha256: S.imageFile ? await fileHash(S.imageFile) : null },
+    models: Object.keys(models).length ? models : null, segmentation: S.segmentation, review, calibration: calibrationLog,
+    sample: meta, export: { crops_and_masks: true, specimens: n } };
+  for (const k of Object.keys(log)) if (log[k] === null) delete log[k];
+  return JSON.stringify(log, null, 2) + "\n";
+}
+const stamp = (d) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "");
+
+// The desktop app's ZIP: measurements, summary, figures, label mask, crops and masks with a manifest, processing log.
+async function exportZip() {
+  const { ppm, meta, safe, data } = exportSetup(), { rgb, rgba, width: W, height: H, name } = S.image, n = data.length;
+  S.busy = true; refreshButtons(); say("Preparing the ZIP…"); await tick();
+  const files = [{ name: "foram_data.csv", data: toCSV(data, csvColumns()) }, { name: "foram_summary.csv", data: summaryCSV(sampleSummary(data), pyFloat) }];
+  files.push({ name: "size_distribution.png", data: await sizeHistogram(data.map((r) => r.max_feret_diameter_mm * 1000), "Max Feret diameter (µm)") });
+  const masks = S.specimens.map((s) => s.mask), colors = S.specimens.map((s, i) => specimenColor(s, i));
+  files.push({ name: "labelled_specimens.png", data: await labelledFigure(rgba, W, H, masks, colors, masks.map(labelPoint), `${meta.sample_id}: ${n} specimens, numbered by foram_id`) });
+  if (S.detection) { const d = S.detection;
+    files.push({ name: "segmentation_steps.png", data: await segmentationSteps(rgba, W, H, d.prob, d.edge, d.boxes, d.masks, d.dropped) }); }
+  files.push({ name: `${meta.image_id}_labels.png`, data: await encodePNG(labelImage16(masks, W, H), W, H, 1, 16) });
+  const now = new Date(), folder = `specimens/${name.replace(/\.[^.]+$/, "")}_${stamp(now)}_${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
+  const field = (v) => { const t = v === null || v === undefined ? "" : String(v); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const manifest = ["foram_id,sample_id,image_id,source_image,morphometrics_csv,crop_file,mask_file,x_min,y_min,x_max_exclusive,y_max_exclusive"];
+  for (let i = 0; i < n; i++) {
+    if (i % 10 === 0) { say(`Preparing the ZIP: specimen ${i + 1} of ${n}…`); await tick(); }
+    const id = String(i + 1).padStart(4, "0"), b = cropBounds(masks[i], W, H), p = cropPair(rgb, W, masks[i], b);
+    files.push({ name: `${folder}/foram_${id}.png`, data: await encodePNG(p.crop, p.w, p.h, 3) }, { name: `${folder}/foram_${id}_mask.png`, data: await encodePNG(p.mask, p.w, p.h, 1) });
+    manifest.push([i + 1, meta.sample_id, meta.image_id, name, "foram_data.csv", `foram_${id}.png`, `foram_${id}_mask.png`, ...b].map(field).join(","));
+  }
+  files.push({ name: `${folder}/manifest.csv`, data: manifest.join("\n") + "\n" });
+  files.push({ name: "processing_log.json", data: await processingLog(ppm, meta, n) });
+  const zip = await makeZip(files, now);
+  download(zip, `SEF_${safe}.zip`, "application/zip");
+  say(`Saved SEF_${safe}.zip: measurements, summary statistics, crops, masks, figures and the processing log for ${plural(n, "specimen")}. Calibration: ${(ppm * 1e-6).toFixed(4)} px per µm.`);
+  return { files, zip };
+}
+$("export-zip").addEventListener("click", () => guard(exportZip));
+$("export").addEventListener("click", () => guard(exportCSV));
+
+// ---------- drawing ----------
+function rebuild(full = true) { // redraw the masks onto the full-size picture, then the view
+  if (!S.image) return;
+  const { width: W, height: H, rgba } = S.image;
+  if (!S.base || S.base.width !== W || S.base.height !== H) S.base = new OffscreenCanvas(W, H);
+  const out = new ImageData(new Uint8ClampedArray(rgba), W, H), d = out.data;
+  S.specimens.forEach((s, n) => {
+    const m = s.mask, marked = S.marked.has(n), [r, g, b] = n === S.selected ? SELECTED : specimenColor(s, n);
+    for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) {
+      if (!m.data[y * m.w + x]) continue;
+      const edge = y === 0 || x === 0 || y === m.h - 1 || x === m.w - 1 || !m.data[(y - 1) * m.w + x] || !m.data[(y + 1) * m.w + x] || !m.data[y * m.w + x - 1] || !m.data[y * m.w + x + 1];
+      const p = ((y + m.y) * W + x + m.x) * 4, a = edge ? 1 : n === S.selected ? (S.fixing ? 0.12 : 0.45) : 0.28; // see-through while painting
+      if (marked) { // outside the filter's range: a red band 3 px wide inside the outline, visible at any zoom
+        const near = (dx, dy) => { const X = x + dx, Y = y + dy; return X < 0 || Y < 0 || X >= m.w || Y >= m.h || !m.data[Y * m.w + X]; };
+        if (edge || near(-2, 0) || near(2, 0) || near(0, -2) || near(0, 2) || near(-3, 0) || near(3, 0) || near(0, -3) || near(0, 3)) { d[p] = 255; d[p + 1] = 40; d[p + 2] = 40; continue; }
+      }
+      d[p] = d[p] * (1 - a) + r * a; d[p + 1] = d[p + 1] * (1 - a) + g * a; d[p + 2] = d[p + 2] * (1 - a) + b * a;
+    }
+  });
+  S.base.getContext("2d").putImageData(out, 0, 0);
+  S.centres = S.specimens.map(({ mask: m }) => { let sy = 0, sx = 0, k = 0; for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) if (m.data[y * m.w + x]) { sy += y; sx += x; k++; } return [m.x + sx / k, m.y + sy / k]; });
+  draw(); renderTable(); renderScale(); refreshButtons();
+  $("count").textContent = S.specimens.length ? `${plural(S.specimens.length, "specimen")}` : "";
+  void full;
+}
+// Review colours, or class colours once any specimen is tagged (untagged ones grey), as in the desktop app.
+function specimenColor(s, n) { return anyTagged() ? (s.tag ? classColor(s.tag) : UNTAGGED_COLOR) : COLORS[n % COLORS.length]; }
+function draw() {
+  if (!S.image || !S.base) return;
+  // Fit the view in the column and in about 80 % of the window's height, so the whole picture is on screen.
+  const v = S.view, aspect = (v.y1 - v.y0) / (v.x1 - v.x0), dpr = window.devicePixelRatio || 1;
+  const cssW = Math.max(200, Math.min($("viewer").clientWidth, (window.innerHeight * 0.8) / aspect)), cssH = cssW * aspect;
+  canvas.style.width = cssW + "px"; canvas.style.height = cssH + "px"; canvas.width = Math.round(cssW * dpr); canvas.height = Math.round(cssH * dpr);
+  const g = canvas.getContext("2d"), k = canvas.width / (v.x1 - v.x0);
+  g.imageSmoothingEnabled = k < 1;
+  g.drawImage(S.base, v.x0, v.y0, v.x1 - v.x0, v.y1 - v.y0, 0, 0, canvas.width, canvas.height);
+  // Compare with original: the photo without masks left of the handle, as the desktop app's before/after slider.
+  const split = (+$("compare").value / 100) * canvas.width;
+  if (split > 0 && S.original) {
+    g.save(); g.beginPath(); g.rect(0, 0, split, canvas.height); g.clip();
+    g.drawImage(S.original, v.x0, v.y0, v.x1 - v.x0, v.y1 - v.y0, 0, 0, canvas.width, canvas.height); g.restore();
+  }
+  const P = (x, y) => [(x + 0.5 - v.x0) * k, (y + 0.5 - v.y0) * k];
+  g.font = `bold ${Math.round(13 * dpr)}px system-ui, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.lineWidth = 3 * dpr; g.strokeStyle = "#000"; g.fillStyle = "#fff";
+  (S.centres || []).forEach(([x, y], n) => { const [cx, cy] = P(x, y); if (cx < split) return; if (cx > -20 && cy > -20 && cx < canvas.width + 20 && cy < canvas.height + 20) { g.strokeText(String(n + 1), cx, cy); g.fillText(String(n + 1), cx, cy); } });
+  if (S.points.length) {
+    g.strokeStyle = "#ffd400"; g.fillStyle = "#ffd400"; g.lineWidth = 2 * dpr;
+    const pts = S.points.map(([x, y]) => P(x, y));
+    if (pts.length === 2) { g.beginPath(); g.moveTo(...pts[0]); g.lineTo(...pts[1]); g.stroke(); }
+    for (const [x, y] of pts) { g.beginPath(); g.arc(x, y, 4 * dpr, 0, 2 * Math.PI); g.fill(); }
+  }
+  if (S.fixing) {
+    const f = S.fixing, [x0, y0, x1, y1] = f.bounds, [ox, oy] = P(x0 - 0.5, y0 - 0.5);
+    g.imageSmoothingEnabled = false; g.drawImage(f.overlay, ox, oy, (x1 - x0) * k, (y1 - y0) * k);
+    if (f.cursor) { const [cx, cy] = P(...f.cursor); g.strokeStyle = "#fff"; g.lineWidth = 1.5 * dpr; g.beginPath(); g.arc(cx, cy, Math.max(2, (brush() / 2) * k), 0, 2 * Math.PI); g.stroke(); }
+  }
+  if (split > 0) { // the handle
+    g.fillStyle = "#fff"; g.fillRect(split - dpr, 0, 2 * dpr, canvas.height);
+    g.beginPath(); g.arc(split, canvas.height / 2, 9 * dpr, 0, 2 * Math.PI); g.fill();
+    g.fillStyle = "#333"; g.font = `bold ${Math.round(11 * dpr)}px system-ui, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("‹›", split, canvas.height / 2);
+  }
+  if (S.drag) {
+    const [ax, ay] = P(...S.drag.a), [bx, by] = P(...S.drag.b);
+    g.strokeStyle = "#ffd400"; g.lineWidth = 2 * dpr; g.setLineDash([6 * dpr, 4 * dpr]); g.strokeRect(ax, ay, bx - ax, by - ay); g.setLineDash([]);
+  }
+}
+window.addEventListener("resize", draw);
+$("compare").addEventListener("input", draw);
+function renderScale() {
+  const px = barPx(), ppm = calibration();
+  $("scale-info").textContent = (px ? `Scale bar: ${px.toFixed(1)} px (${S.scaleSource || "marked"}).` : "No scale bar marked.") +
+    (ppm ? ` Calibration: ${(ppm * 1e-6).toFixed(4)} px per µm.` : "");
+}
+function refreshButtons() {
+  $("detect").disabled = S.busy || !S.image;
+  $("export").disabled = S.busy || !S.specimens.length;
+  $("export-zip").disabled = S.busy || !S.specimens.length;
+}
+async function guard(fn) {
+  try { await fn(); } catch (e) { if (!e.shown) { console.error(e); say("Something went wrong: " + (e && e.message ? e.message : e), "error"); } }
+  finally { S.busy = false; refreshButtons(); }
+}
+
+// Hooks for automated tests: load outlines from a label image instead of detecting.
+window.SEF = { state: S, rebuild, exportCSV, exportZip, onClick, addWithPoint, parseNumbers, maskAt, startFix, paintAt, applyFix, endFix,
+  loadLabels(labels) { // labels: Uint16Array H*W, 0 = background
+    const { width: W, height: H } = S.image, out = [];
+    let n = 0; for (let i = 0; i < labels.length; i++) if (labels[i] > n) n = labels[i];
+    for (let k = 1; k <= n; k++) {
+      let x0 = W, y0 = H, x1 = -1, y1 = -1;
+      for (let i = 0; i < labels.length; i++) if (labels[i] === k) { const y = (i / W) | 0, x = i - y * W; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      if (x1 < 0) continue;
+      const w = x1 - x0 + 1, h = y1 - y0 + 1, data = new Uint8Array(w * h); let area = 0;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (labels[(y + y0) * W + x + x0] === k) { data[y * w + x] = 1; area++; }
+      const mask = largestComponent({ x: x0, y: y0, w, h, data, area });
+      out.push({ score: 1, box: [x0, y0, x1, y1], mask, ring: traceRing(mask) });
+    }
+    S.specimens = out; S.initialCount = out.length; S.initial = new Set(out.map((s) => s.mask)); S.detection = null; S.marked = new Set(); rebuild();
+  } };
+
+</script>
+</body>
+</html>
