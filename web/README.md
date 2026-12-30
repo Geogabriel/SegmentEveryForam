@@ -18,8 +18,15 @@ app's whole ZIP: `foram_data.csv`, `foram_summary.csv`, the 16-bit label mask,
 specimen crops and masks with `manifest.csv`, `labelled_specimens.png`,
 `size_distribution.png`, `segmentation_steps.png` (after a detection) and
 `processing_log.json`.
-Stage 3: hosting (page on GitHub Pages, models on Hugging Face), model caching,
-a background worker.
+**Stage 3 (in progress):** the models come from the Hugging Face repository
+`Geogabriel/SegmentEveryForam-onnx` (pinned in `models.json` by revision, size
+and SHA-256) and are kept in the browser's Cache Storage after the first visit;
+picking the files from the computer still works. All model work runs in a
+background worker (`sef_worker.mjs`), so the page stays responsive. `build.py`
+also writes `site/`, the version for GitHub Pages, which adds
+[coi-serviceworker](https://github.com/gzuidhof/coi-serviceworker) (MIT,
+`vendor/`) so the page is cross-origin isolated and the processor path uses
+every core.
 
 ## Use it
 
@@ -40,6 +47,7 @@ reference data from SEF):
 | `sef_scalebar.mjs` | `find_scale_bars`, `snap_to_scale_bar` | six images, identical candidates |
 | `sef_edit.mjs` | `split_mask`, `merge_polygons`, `apply_fix` | split: the same decision as Python in six cases (two, three and unequal touching disks split; a disk, a disk with a bump and a real shell not); merge: the same decision at 0, 4, 12 and 40 px gaps, areas within 1.5 %; brush cuts, adds, drops crumbs under 5 % |
 | `sef_export.mjs` | `summarize_foram_morphometrics`, `save_label_png`, `export_specimens`, `plot_size_distribution`'s bins | summary of example 3, untagged and with four classes: every value within 4e-16; label mask identical to the desktop's `labels.png`; all 30 crops and masks identical to `export_specimens`; histogram bins identical to numpy's |
+| `sef_worker.mjs`, stage 3 | (the page's own model handling) | headless Chrome: first visit downloads the three files once, a second visit makes no requests; the page never froze for more than 0.15 s during a one-minute processor-only detection (before: the whole minute); under the service worker the page is isolated and ONNX Runtime used both cores of the test machine (detection 60 s → 46 s) |
 | `index.html` | the web app | example 3's desktop outlines give the desktop app's `foram_data.csv` (same columns and rows, values within 2e-12); the on-page summary (all specimens, and one class) identical to the desktop's `summary_table`; in headless Chrome every stage 2 tool runs without errors and both ZIPs (unedited and edited, tagged) open, with the checks above holding for the files inside |
 
 Differences from the desktop app: "Add a specimen with a box" uses the best of

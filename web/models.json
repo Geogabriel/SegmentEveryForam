@@ -1,0 +1,8 @@
+{
+  "revision": "main",
+  "models": {
+    "unet": {"file": "unet.onnx", "bytes": null, "sha256": null},
+    "enc": {"file": "sam_encoder.onnx", "bytes": null, "sha256": null},
+    "dec": {"file": "sam_decoder.onnx", "bytes": null, "sha256": null}
+  }
+}

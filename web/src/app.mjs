@@ -32,30 +32,88 @@ function fail(text) { say(text, "error"); throw Object.assign(new Error(text), {
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const num = (id) => { const v = $(id).value.trim(); if (v === "") return null; const x = Number(v); return Number.isFinite(x) ? x : NaN; };
 
-// ---------- models ----------
+// ---------- models: downloaded from Hugging Face once and kept by the browser, or picked from this computer ----------
+// The files are pinned by size and SHA-256 (when known), so a changed file on the server is never used unnoticed.
+const MODEL_REPO = "Geogabriel/SegmentEveryForam-onnx", MODEL_REVISION = "__MODEL_REVISION__";
+const MODELS = __MODEL_LIST__; // role -> { file, bytes, sha256 }
+const MODEL_CACHE = "sef-models-v1", ROLES = ["unet", "enc", "dec"];
+const modelBase = new URLSearchParams(location.search).get("models") || `https://huggingface.co/${MODEL_REPO}/resolve/${MODEL_REVISION}/`;
+const modelUrl = (role) => new URL(MODELS[role].file, new URL(modelBase, location.href)).href;
+const totalMB = () => (ROLES.every((r) => MODELS[r].bytes) ? Math.round(ROLES.reduce((a, r) => a + MODELS[r].bytes, 0) / 1e6) : 165);
+
 function modelRole(name) {
   const n = name.toLowerCase();
   return n.includes("unet") ? "unet" : n.includes("encoder") ? "enc" : n.includes("decoder") ? "dec" : null;
 }
+async function openCache() { try { return self.caches ? await caches.open(MODEL_CACHE) : null; } catch { return null; } }
+async function cachedRoles() { const c = await openCache(); if (!c) return []; const out = []; for (const r of ROLES) if (await c.match(modelUrl(r))) out.push(r); return out; }
+async function downloadModel(role, report) { // with progress; checked against the pinned size and hash before it is kept
+  const url = modelUrl(role), response = await fetch(url, { mode: "cors" });
+  if (!response.ok) throw new Error(`Could not download ${MODELS[role].file} (HTTP ${response.status}).`);
+  const total = +response.headers.get("content-length") || MODELS[role].bytes || 0, reader = response.body.getReader(), chunks = [];
+  let got = 0;
+  for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); got += value.length; report(got, total); }
+  const bytes = new Uint8Array(got); let o = 0; for (const c of chunks) { bytes.set(c, o); o += c.length; }
+  if (MODELS[role].bytes && got !== MODELS[role].bytes) throw new Error(`${MODELS[role].file} arrived with ${got} bytes, not the expected ${MODELS[role].bytes}. Try again.`);
+  if (MODELS[role].sha256 && (await sha256(bytes)) !== MODELS[role].sha256) throw new Error(`${MODELS[role].file} does not match the expected file (SHA-256). Try again.`);
+  const c = await openCache(); if (c) try { await c.put(url, new Response(bytes, { headers: { "Content-Type": "application/octet-stream", "Content-Length": String(got) } })); } catch { /* full storage: works without keeping */ }
+  return bytes;
+}
+// The models' bytes, from the browser's store, Hugging Face or the files picked here; sent to the worker once.
+async function ensureModels() {
+  if (S.modelsSent) return;
+  const files = {}, info = {};
+  if (S.picked) {
+    for (const r of ROLES) { files[r] = await S.picked[r].arrayBuffer(); info[r] = { file: S.picked[r].name, bytes: S.picked[r].size, source: "picked from this computer" }; }
+  } else {
+    const c = await openCache(), done = {};
+    for (const r of ROLES) {
+      const hit = c && (await c.match(modelUrl(r)));
+      if (hit) { files[r] = await hit.arrayBuffer(); done[r] = files[r].byteLength; continue; }
+      files[r] = (await downloadModel(r, (got, total) => { done[r] = got;
+        const all = ROLES.reduce((a, k) => a + (done[k] || 0), 0);
+        say(`Downloading the models (first time only): ${(all / 1e6).toFixed(0)} of ${totalMB()} MB…`); })).buffer;
+    }
+    for (const r of ROLES) info[r] = { file: MODELS[r].file, bytes: files[r].byteLength, source: modelUrl(r) };
+  }
+  for (const r of ROLES) info[r].sha256 = await sha256(new Uint8Array(files[r]));
+  S.modelInfo = info;
+  await call("models", { files }, Object.values(files));
+  S.modelsSent = true; showModels();
+}
+async function showModels() {
+  if (S.picked) { $("models-note").textContent = `Using ${ROLES.map((r) => S.picked[r].name).join(", ")} from this computer.`; $("l-models").classList.add("ready"); return; }
+  const have = await cachedRoles();
+  $("models-note").textContent = have.length === 3 ? "Ready: kept in this browser from an earlier visit." :
+    `About ${totalMB()} MB, downloaded from Hugging Face the first time you detect specimens, then kept in this browser.`;
+  $("models-state").classList.toggle("ready", have.length === 3);
+}
 $("f-models").addEventListener("change", (e) => {
-  for (const f of e.target.files) { const role = modelRole(f.name); if (role) { S.files[role] = f; delete S.sessions[role]; } }
-  const have = ["unet", "enc", "dec"].filter((r) => S.files[r]);
-  $("models-note").textContent = have.length === 3
-    ? `Ready: ${S.files.unet.name}, ${S.files.enc.name}, ${S.files.dec.name}.`
-    : `Picked ${have.length} of 3. Choose unet.onnx, sam_encoder.onnx and sam_decoder.onnx together.`;
-  $("l-models").classList.toggle("ready", have.length === 3);
+  const picked = { ...(S.pickedPartial || {}) };
+  for (const f of e.target.files) { const role = modelRole(f.name); if (role) picked[role] = f; }
+  const have = ROLES.filter((r) => picked[r]);
+  if (have.length === 3) { S.picked = picked; S.pickedPartial = null; S.modelsSent = false; S.feats = false; showModels(); }
+  else { S.pickedPartial = picked; $("models-note").textContent = `Picked ${have.length} of 3. Choose unet.onnx, sam_encoder.onnx and sam_decoder.onnx together.`; }
   refreshButtons();
 });
-for (const r of document.querySelectorAll("input[name=ep]")) r.addEventListener("change", () => { S.sessions = {}; S.feats = null; });
-if (!navigator.gpu) { document.querySelector("input[value=wasm]").checked = true; document.querySelector("input[value=webgpu]").disabled = true; }
+for (const r of document.querySelectorAll("input[name=ep]")) r.addEventListener("change", () => { S.feats = false; });
 
+// ---------- the worker ----------
+const worker = new Worker(URL.createObjectURL(new Blob([document.getElementById("worker-src").textContent], { type: "text/javascript" })), { type: "module" });
+const pending = new Map(); let nextId = 0;
+worker.onmessage = (e) => { const { id, progress, result, error } = e.data, p = pending.get(id); if (!p) return;
+  if (progress !== undefined) { say(progress); return; }
+  pending.delete(id); error ? p.reject(Object.assign(new Error(error), {})) : p.resolve(result); };
+worker.onerror = (e) => { for (const p of pending.values()) p.reject(new Error(e.message || "The background worker stopped.")); pending.clear(); };
+function call(type, args, transfer = []) { return new Promise((resolve, reject) => { const id = nextId++; pending.set(id, { resolve, reject }); worker.postMessage({ id, type, args }, transfer); }); }
+const workerReady = call("init", { ortUrl: new URL(ORT_URL, location.href).href, wasmPaths: new URL(ORT_WASM, location.href).href, threads: Math.min(8, navigator.hardwareConcurrency || 4) })
+  .then((r) => { S.runtime = r; if (!r.webgpu) { document.querySelector("input[value=wasm]").checked = true; document.querySelector("input[value=webgpu]").disabled = true; } return r; });
 async function sessions() {
-  const ep = document.querySelector("input[name=ep]:checked").value;
-  if (S.ep !== ep) { S.sessions = {}; S.ep = ep; }
-  for (const role of ["unet", "enc", "dec"])
-    if (!S.sessions[role]) S.sessions[role] = await ort.InferenceSession.create(new Uint8Array(await S.files[role].arrayBuffer()), { executionProviders: [ep] });
-  return S.sessions;
+  await workerReady; await ensureModels();
+  const device = document.querySelector("input[name=ep]:checked").value;
+  await call("load", { device }); S.ep = device;
 }
+showModels();
 
 // ---------- image ----------
 async function readImage(file) {
@@ -69,7 +127,8 @@ async function readImage(file) {
 async function useImage(file) {
   if (!/\.(png|jpe?g)$/i.test(file.name)) fail("Choose a PNG or JPEG image (browsers cannot open TIFF files).");
   S.image = await readImage(file);
-  S.imageFile = file; S.feats = null; S.specimens = []; S.history = []; S.selected = null; S.initialCount = 0; S.initial = new Set(); S.segmentation = null;
+  if (S.feats) call("forget").catch(() => {});
+  S.imageFile = file; S.feats = false; S.specimens = []; S.history = []; S.selected = null; S.initialCount = 0; S.initial = new Set(); S.segmentation = null;
   S.edits = {}; S.sizeFilters = []; S.mergeFirst = null; S.fixing = null; S.detection = null; S.marked = new Set(); S.classes = DEFAULT_CLASSES.slice(); renderClasses();
   S.view = { x0: 0, y0: 0, x1: S.image.width, y1: S.image.height };
   S.original = new OffscreenCanvas(S.image.width, S.image.height); // the photo without masks, for Compare with original
@@ -95,17 +154,15 @@ for (const ev of ["dragover", "drop"]) document.addEventListener(ev, (e) => {
 $("detect").addEventListener("click", () => guard(detect));
 async function detect() {
   if (!S.image) fail("Choose an image first.");
-  if (["unet", "enc", "dec"].some((r) => !S.files[r])) fail("Choose the three model files first.");
   S.busy = true; refreshButtons();
   const t0 = performance.now();
   say("Loading the models…"); await tick();
-  const { unet, enc, dec } = await sessions();
+  await sessions();
   const { rgb, width: W, height: H } = S.image, t1 = performance.now();
-  const { prob, edge, tiles } = await unetInterior(ort, unet, rgb, H, W, { batch: 8, progress: async (a, b) => { say(`Finding specimens (U-Net): tile ${a} of ${b}`); await tick(); } });
-  const boxes = promptBoxes(prob, H, W);
-  say(`Outlining ${plural(boxes.length, "candidate")} (SAM): encoding the image…`); await tick();
-  const sam = await samMasks(ort, enc, dec, rgb, H, W, boxes, { progress: async (a, b) => { if (a % 3 === 0 || a === b) { say(`Outlining specimens (SAM): ${a} of ${b}`); await tick(); } } });
-  S.feats = sam.feats;
+  // Runs in the worker; a copy of the pixels goes there, so the page keeps its own.
+  const sam = await call("detect", { rgb: rgb.slice(), height: H, width: W });
+  const { prob, edge, tiles, boxes } = sam;
+  S.feats = true; // the encoding of this image is in the worker, for the box and point tools
   const nested = removeNested(sam.specimens);
   S.history = []; S.selected = null;
   S.specimens = nested.kept.map((s) => ({ ...s, ring: traceRing(s.mask) }));
@@ -113,11 +170,11 @@ async function detect() {
   // Kept for the segmentation-steps figure in the export.
   S.detection = { prob, edge, boxes, masks: S.specimens.map((s) => s.mask), dropped: nested.removed.length }; S.marked = new Set();
   S.edits = {}; S.sizeFilters = []; S.mergeFirst = null; S.fixing = null;
-  const seconds = (performance.now() - t1) / 1000, small = nested.removed.length - nested.groups;
+  const seconds = sam.seconds, small = nested.removed.length - nested.groups;
   S.segmentation = { source: "U-Net and SAM 2.1 box prompts", masks_from_models: sam.specimens.length, device: S.ep, sam_size: "tiny",
     nested_masks_removed: small, merged_group_masks_removed: nested.groups, oversized_masks_dropped: sam.oversized, seconds: +seconds.toFixed(2),
-    detection_timing: { tiles, boxes: boxes.length, unet_s: +((performance.now() - t1) / 1000 - (sam.ms.samEncode + sam.ms.samDecode) / 1000).toFixed(2),
-      sam_encode_s: +(sam.ms.samEncode / 1000).toFixed(2), sam_masks_s: +(sam.ms.samDecode / 1000).toFixed(2), model_loading_s: +((t1 - t0) / 1000).toFixed(2) } };
+    detection_timing: { tiles, boxes: boxes.length, unet_s: +(seconds - (sam.ms.samEncode + sam.ms.samDecode) / 1000).toFixed(2),
+      sam_encode_s: +(sam.ms.samEncode / 1000).toFixed(2), sam_masks_s: +(sam.ms.samDecode / 1000).toFixed(2), model_loading_s: +((t1 - t0) / 1000).toFixed(2), threads: S.ep === "wasm" ? S.runtime.threads : undefined } };
   rebuild();
   let text = `Detected ${S.specimens.length} specimens with ${S.ep === "webgpu" ? "the graphics card (WebGPU)" : "the processor (WebAssembly)"} in ${seconds.toFixed(1)} s`;
   if (small) text += ` (and dropped ${plural(small, "small mask")} lying inside larger ones)`;
@@ -282,7 +339,7 @@ async function addWithPoint(x, y) {
   if (covered) fail("Click an unmasked specimen to add it.");
   if (!S.feats) fail("Detect specimens first: adding uses the image encoding made then.");
   S.busy = true; refreshButtons(); say("Outlining the specimen…"); await tick();
-  const r = await pointMask(ort, S.sessions.dec, S.feats, H, W, x, y), m = r && r.mask;
+  const r = await call("point", { x, y, height: H, width: W }), m = r && r.mask;
   if (!m || m.area < 3) fail("SAM did not find a specimen at that point. Try the box tool instead.");
   if (!(px >= m.x && py >= m.y && px < m.x + m.w && py < m.y + m.h && m.data[(py - m.y) * m.w + px - m.x])) fail("SAM did not find a specimen containing that point.");
   remember(); S.specimens.push({ score: r.score, box: [m.x, m.y, m.x + m.w - 1, m.y + m.h - 1], mask: m, ring: traceRing(m) });
@@ -295,7 +352,7 @@ async function addWithBox(a, b) {
   if (box[2] - box[0] < 4 || box[3] - box[1] < 4) { draw(); fail("Drag a box around the specimen (press, drag and release)."); }
   if (!S.feats) fail("Detect specimens first: the box tool uses the image encoding made then.");
   S.busy = true; refreshButtons(); say("Outlining the specimen in the box…"); await tick();
-  const r = await boxMask(ort, S.sessions.dec, S.feats, H, W, box);
+  const r = await call("box", { box, height: H, width: W });
   if (!r || r.mask.area < 3) fail("SAM found no specimen in that box. Try a slightly larger box.");
   remember(); S.specimens.push({ score: r.score, box, mask: r.mask, ring: traceRing(r.mask) });
   S.selected = S.specimens.length - 1; rebuild();
@@ -597,7 +654,7 @@ async function processingLog(ppm, meta, n) {
   Object.assign(calibrationLog, { pixels_per_meter: ppm, pixels_per_um: ppm * 1e-6 });
   const models = {};
   for (const [role, key] of [["unet", "unet"], ["sam_encoder", "enc"], ["sam_decoder", "dec"]])
-    if (S.files[key]) models[role] = { file: S.files[key].name, bytes: S.files[key].size, sha256: await fileHash(S.files[key]) };
+    if (S.modelInfo && S.modelInfo[key]) models[role] = { ...S.modelInfo[key] };
   if (Object.keys(models).length) models.device = S.ep;
   const log = { log_format: LOG_FORMAT, created: new Date().toISOString().replace(/\.\d+Z$/, "+00:00"),
     software: { segmenteveryforam: APP_VERSION, onnxruntime_web: ORT_VERSION, browser: navigator.userAgent }, interface: "browser",
@@ -713,8 +770,7 @@ function renderScale() {
     (ppm ? ` Calibration: ${(ppm * 1e-6).toFixed(4)} px per µm.` : "");
 }
 function refreshButtons() {
-  const models = ["unet", "enc", "dec"].every((r) => S.files[r]);
-  $("detect").disabled = S.busy || !models || !S.image;
+  $("detect").disabled = S.busy || !S.image;
   $("export").disabled = S.busy || !S.specimens.length;
   $("export-zip").disabled = S.busy || !S.specimens.length;
 }

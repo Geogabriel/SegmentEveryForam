@@ -49,22 +49,27 @@
   #summary td:first-child, #summary th:first-child { text-align:left; }
   details summary { cursor:pointer; color:var(--text); font-weight:600; font-size:14px; }
   .compare span:first-child { font-size:13px; font-weight:600; } .compare input { flex:1; min-width:120px; accent-color:var(--accent); }
+  div.file { display:block; border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  div.file span { display:block; font-weight:600; } div.file small { color:var(--muted); display:block; } div.file.ready { border-color:var(--accent); }
   .hidden { display:none; } #count { color:var(--muted); font-weight:600; }
 </style>
 </head>
 <body>
 <main>
   <h1>SegmentEveryForam in the browser</h1>
-  <p class="lead">Finds and measures every foraminifer in a microscope image, on this computer. Nothing is uploaded. Test build (stage 2).</p>
+  <p class="lead">Finds and measures every foraminifer in a microscope image, on this computer. Nothing is uploaded: the models run in this browser. Test build (stage 3).</p>
 
   <div class="setup">
     <div class="card">
       <h2>1. Models</h2>
-      <label class="file" id="l-models"><span>Choose the three model files</span><small id="models-note">unet.onnx, sam_encoder.onnx and sam_decoder.onnx, picked together</small><input type="file" id="f-models" accept=".onnx" multiple></label>
+      <div class="file" id="models-state"><span>SEF models (U-Net and SAM 2.1 Tiny)</span><small id="models-note">Checking this browser for the models…</small></div>
       <div class="row">
         <label><input type="radio" name="ep" value="webgpu" checked> Graphics card (WebGPU)</label>
         <label><input type="radio" name="ep" value="wasm"> Processor only (slower)</label>
       </div>
+      <details class="sub"><summary>Use model files from this computer instead</summary>
+        <label class="file" id="l-models" style="margin-top:8px"><span>Choose the three model files</span><small>unet.onnx, sam_encoder.onnx and sam_decoder.onnx, picked together</small><input type="file" id="f-models" accept=".onnx" multiple></label>
+      </details>
     </div>
     <div class="card">
       <h2>2. Image</h2>
@@ -72,7 +77,7 @@
       <div class="row"><button id="detect" disabled>Detect specimens</button><span id="count"></span></div>
     </div>
   </div>
-  <div id="status" class="card">Choose the model files and an image.</div>
+  <div id="status" class="card">Choose a microscope image to begin.</div>
 
   <div class="grid hidden" id="workspace">
     <div>
@@ -150,10 +155,401 @@
     </div>
   </div>
 </main>
+<script type="text/plain" id="worker-src">
+/* ---- sef_core.mjs ---- */
+// SEF detection in JavaScript, following segmenteveryforam.predict_with_box_prompts.
+// Pure functions: the caller passes ONNX Runtime's `ort` and the three sessions.
+
+const TILE = 256, HALF = 128;
+
+function hanning(n) {
+  const h = new Float64Array(n);
+  for (let i = 0; i < n; i++) h[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (n - 1));
+  return h;
+}
+
+// Every tile predict_image sends to the U-Net, in the same order, with its blending weight.
+function unetTiles(height, width) {
+  const padRows = TILE - (height % TILE), padCols = TILE - (width % TILE);
+  const r = (height + padRows) / TILE, c = (width + padCols) / TILE;
+  const tiles = [];
+  for (const [offset, count] of [[0, c + 1], [HALF, c]]) {
+    for (let i = 0; i < count; i++)
+      for (let j = 1; j < 2 * r - 2; j++) tiles.push({ y: j * HALF, x: i * TILE + offset, w: "full" });
+    for (const [y, w] of [[0, "up"], [(2 * r - 2) * HALF, "down"]])
+      for (let i = 0; i < count; i++) tiles.push({ y, x: i * TILE + offset, w });
+  }
+  return { tiles, paddedHeight: r * TILE, paddedWidth: c * TILE + 2 * HALF };
+}
+
+function weights() {
+  const h = hanning(TILE), full = new Float64Array(TILE * TILE), up = new Float64Array(TILE * TILE), down = new Float64Array(TILE * TILE);
+  for (let i = 0; i < TILE; i++)
+    for (let j = 0; j < TILE; j++) {
+      const w = h[i] * h[j];
+      full[i * TILE + j] = w;
+      up[i * TILE + j] = i < HALF ? h[j] : w;
+      down[i * TILE + j] = i >= HALF ? h[j] : w;
+    }
+  return { full, up, down };
+}
+
+// U-Net probability of the "specimen interior" class (channel 1), H x W, as predict_image blends it.
+// rgb: Uint8ClampedArray or Uint8Array, H*W*3 (RGB, row-major).
+async function unetInterior(ort, session, rgb, height, width, { batch = 8, progress } = {}) {
+  const { tiles, paddedHeight: PH, paddedWidth: PW } = unetTiles(height, width);
+  const W = weights(), acc = new Float64Array(PH * PW), accEdge = new Float64Array(PH * PW);
+  const inputName = session.inputNames[0];
+  for (let start = 0; start < tiles.length; start += batch) {
+    const chunk = tiles.slice(start, start + batch);
+    const data = new Float32Array(chunk.length * TILE * TILE * 3);
+    chunk.forEach((t, b) => {
+      for (let i = 0; i < TILE; i++) {
+        const y = t.y + i; // padded row; image rows are 0..height-1
+        for (let j = 0; j < TILE; j++) {
+          const x = t.x + j - HALF; // padded column minus the left half-tile of zeros
+          if (y < height && x >= 0 && x < width) {
+            const s = (y * width + x) * 3, d = ((b * TILE + i) * TILE + j) * 3;
+            data[d] = rgb[s] / 255; data[d + 1] = rgb[s + 1] / 255; data[d + 2] = rgb[s + 2] / 255;
+          }
+        }
+      }
+    });
+    const out = await session.run({ [inputName]: new ort.Tensor("float32", data, [chunk.length, TILE, TILE, 3]) });
+    const logits = out[session.outputNames[0]].data;
+    chunk.forEach((t, b) => {
+      const w = W[t.w];
+      for (let i = 0; i < TILE; i++)
+        for (let j = 0; j < TILE; j++) {
+          const p = ((b * TILE + i) * TILE + j) * 3;
+          const a = logits[p], c1 = logits[p + 1], c2 = logits[p + 2], m = Math.max(a, c1, c2);
+          const e0 = Math.exp(a - m), e1 = Math.exp(c1 - m), e2 = Math.exp(c2 - m);
+          acc[(t.y + i) * PW + t.x + j] += (e1 / (e0 + e1 + e2)) * w[i * TILE + j];
+          accEdge[(t.y + i) * PW + t.x + j] += (e2 / (e0 + e1 + e2)) * w[i * TILE + j];
+        }
+    });
+    if (progress) await progress(Math.min(start + batch, tiles.length), tiles.length);
+  }
+  // prob: the interior class (detection uses it); edge: the boundary class, for the segmentation-steps figure.
+  const prob = new Float32Array(height * width), edge = new Float32Array(height * width);
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) { prob[y * width + x] = acc[y * PW + x + HALF]; edge[y * width + x] = accEdge[y * PW + x + HALF]; }
+  return { prob, edge, tiles: tiles.length };
+}
+
+// 4-connected components of mask, labelled in raster order like skimage.measure.label.
+function components(mask, height, width) {
+  const labels = new Int32Array(height * width), regions = [], stack = new Int32Array(height * width);
+  let next = 0;
+  for (let start = 0; start < mask.length; start++) {
+    if (!mask[start] || labels[start]) continue;
+    next++;
+    let top = 0, area = 0, y0 = height, x0 = width, y1 = -1, x1 = -1;
+    stack[top++] = start; labels[start] = next;
+    while (top) {
+      const p = stack[--top], y = (p / width) | 0, x = p - y * width;
+      area++;
+      if (y < y0) y0 = y; if (y > y1) y1 = y; if (x < x0) x0 = x; if (x > x1) x1 = x;
+      const nb = [x > 0 ? p - 1 : -1, x < width - 1 ? p + 1 : -1, y > 0 ? p - width : -1, y < height - 1 ? p + width : -1];
+      for (const q of nb) if (q >= 0 && mask[q] && !labels[q]) { labels[q] = next; stack[top++] = q; }
+    }
+    regions.push({ label: next, area, bbox: [y0, x0, y1 + 1, x1 + 1] }); // skimage bbox: min_row, min_col, max_row+1, max_col+1
+  }
+  return { labels, regions };
+}
+
+// Prompt boxes [x0, y0, x1, y1] as predict_with_box_prompts makes them.
+function promptBoxes(prob, height, width, { minGrainArea = 50, padding = 4 } = {}) {
+  const mask = new Uint8Array(prob.length);
+  for (let i = 0; i < prob.length; i++) mask[i] = prob[i] >= 0.5 ? 1 : 0;
+  return components(mask, height, width).regions
+    .filter((r) => r.area >= minGrainArea)
+    .map(({ bbox: [y0, x0, y1, x1] }) => [Math.max(0, x0 - padding), Math.max(0, y0 - padding),
+      Math.min(width - 1, x1 - 1 + padding), Math.min(height - 1, y1 - 1 + padding)]);
+}
+
+// Antialiased bilinear resize along one axis (PyTorch's interpolate(antialias=True), as PIL does it).
+function resizeWeights(inSize, outSize) {
+  const scale = inSize / outSize, support = scale >= 1 ? scale : 1, invscale = scale >= 1 ? 1 / scale : 1;
+  const taps = [];
+  for (let i = 0; i < outSize; i++) {
+    const center = scale * (i + 0.5);
+    const xmin = Math.max(Math.trunc(center - support + 0.5), 0), xmax = Math.min(Math.trunc(center + support + 0.5), inSize);
+    const w = [];
+    let total = 0;
+    for (let j = xmin; j < xmax; j++) {
+      const v = Math.max(0, 1 - Math.abs((j - center + 0.5) * invscale));
+      w.push(v); total += v;
+    }
+    taps.push({ start: xmin, w: w.map((v) => (total ? v / total : 0)) });
+  }
+  return taps;
+}
+
+// SAM 2's input: the image resized to 1024 x 1024 (antialiased bilinear) and normalized, 1x3x1024x1024.
+function samInput(rgb, height, width, size = 1024) {
+  const mean = [0.485, 0.456, 0.406], std = [0.229, 0.224, 0.225];
+  const tx = resizeWeights(width, size), ty = resizeWeights(height, size);
+  const out = new Float32Array(3 * size * size), row = new Float32Array(width);
+  const horiz = new Float32Array(height * size);
+  for (let ch = 0; ch < 3; ch++) {
+    for (let y = 0; y < height; y++) { // horizontal pass, as PyTorch does first
+      for (let x = 0; x < width; x++) row[x] = rgb[(y * width + x) * 3 + ch] / 255;
+      for (let i = 0; i < size; i++) {
+        const { start, w } = tx[i]; let v = 0;
+        for (let k = 0; k < w.length; k++) v += w[k] * row[start + k];
+        horiz[y * size + i] = v;
+      }
+    }
+    for (let i = 0; i < size; i++) { // vertical pass
+      const { start, w } = ty[i];
+      for (let x = 0; x < size; x++) {
+        let v = 0;
+        for (let k = 0; k < w.length; k++) v += w[k] * horiz[(start + k) * size + x];
+        out[ch * size * size + i * size + x] = (v - mean[ch]) / std[ch];
+      }
+    }
+  }
+  return out;
+}
+
+// Bilinear (align_corners=False) source index and weight for each output pixel, as F.interpolate.
+function upsampleTaps(inSize, outSize) {
+  const scale = inSize / outSize, i0 = new Int32Array(outSize), i1 = new Int32Array(outSize), l1 = new Float32Array(outSize);
+  for (let o = 0; o < outSize; o++) {
+    let real = scale * (o + 0.5) - 0.5;
+    if (real < 0) real = 0;
+    const a = Math.floor(real);
+    i0[o] = a; i1[o] = a < inSize - 1 ? a + 1 : a; l1[o] = real - a;
+  }
+  return { i0, i1, l1 };
+}
+
+// The low-res logits (256 x 256) upsampled to the image and thresholded at 0, as a crop around its pixels.
+function maskCrop(logits, offset, height, width, taps) {
+  const L = 256;
+  let ly0 = L, ly1 = -1, lx0 = L, lx1 = -1;
+  for (let i = 0; i < L; i++) for (let j = 0; j < L; j++)
+    if (logits[offset + i * L + j] > 0) { if (i < ly0) ly0 = i; if (i > ly1) ly1 = i; if (j < lx0) lx0 = j; if (j > lx1) lx1 = j; }
+  if (ly1 < 0) return null;
+  const { ty, tx } = taps; // output rows/cols whose source cells touch the positive cells
+  let y0 = height, y1 = -1, x0 = width, x1 = -1;
+  for (let y = 0; y < height; y++) if (ty.i1[y] >= ly0 && ty.i0[y] <= ly1) { if (y < y0) y0 = y; y1 = y; }
+  for (let x = 0; x < width; x++) if (tx.i1[x] >= lx0 && tx.i0[x] <= lx1) { if (x < x0) x0 = x; x1 = x; }
+  const h = y1 - y0 + 1, w = x1 - x0 + 1, data = new Uint8Array(h * w);
+  let area = 0, my0 = h, my1 = -1, mx0 = w, mx1 = -1;
+  for (let y = 0; y < h; y++) {
+    const Y = y + y0, a = ty.i0[Y], b = ty.i1[Y], ly = ty.l1[Y];
+    for (let x = 0; x < w; x++) {
+      const X = x + x0, c = tx.i0[X], d = tx.i1[X], lx = tx.l1[X];
+      const top = logits[offset + a * L + c] * (1 - lx) + logits[offset + a * L + d] * lx;
+      const bot = logits[offset + b * L + c] * (1 - lx) + logits[offset + b * L + d] * lx;
+      if (top * (1 - ly) + bot * ly > 0) {
+        data[y * w + x] = 1; area++;
+        if (y < my0) my0 = y; if (y > my1) my1 = y; if (x < mx0) mx0 = x; if (x > mx1) mx1 = x;
+      }
+    }
+  }
+  if (!area) return null;
+  const ch = my1 - my0 + 1, cw = mx1 - mx0 + 1, crop = new Uint8Array(ch * cw); // trim to the mask's own pixels
+  for (let y = 0; y < ch; y++) crop.set(data.subarray((y + my0) * w + mx0, (y + my0) * w + mx0 + cw), y * cw);
+  return { y: y0 + my0, x: x0 + mx0, h: ch, w: cw, data: crop, area };
+}
+
+function overlap(a, b) {
+  const y0 = Math.max(a.y, b.y), y1 = Math.min(a.y + a.h, b.y + b.h), x0 = Math.max(a.x, b.x), x1 = Math.min(a.x + a.w, b.x + b.w);
+  let n = 0;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++)
+    if (a.data[(y - a.y) * a.w + x - a.x] && b.data[(y - b.y) * b.w + x - b.x]) n++;
+  return n;
+}
+
+function largestComponent(m) {
+  const { labels, regions } = components(m.data, m.h, m.w);
+  if (regions.length <= 1) return m;
+  const best = regions.reduce((p, q) => (q.area > p.area ? q : p));
+  const [y0, x0, y1, x1] = best.bbox, h = y1 - y0, w = x1 - x0, data = new Uint8Array(h * w);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) data[y * w + x] = labels[(y + y0) * m.w + x + x0] === best.label ? 1 : 0;
+  return { y: m.y + y0, x: m.x + x0, h, w, data, area: best.area };
+}
+
+// SAM on each box, then SEF's rules: best of 3 masks, oversized and small masks dropped,
+// duplicates (IoU >= 0.7) removed keeping the higher score, largest connected part kept.
+async function samMasks(ort, encoder, decoder, rgb, height, width, boxes,
+  { minArea = 400, duplicateIou = 0.7, maxMaskToBox = 25, progress } = {}) {
+  const t0 = performance.now();
+  const feats = await encoder.run({ image: new ort.Tensor("float32", samInput(rgb, height, width), [1, 3, 1024, 1024]) });
+  const tEncode = performance.now() - t0;
+  const taps = { ty: upsampleTaps(256, height), tx: upsampleTaps(256, width) };
+  const sx = 1024 / width, sy = 1024 / height, labels = new ort.Tensor("int32", new Int32Array([2, 3]), [1, 2]);
+  const proposals = [];
+  let oversized = 0;
+  const t1 = performance.now();
+  for (let k = 0; k < boxes.length; k++) {
+    const [x0, y0, x1, y1] = boxes[k];
+    const out = await decoder.run({
+      image_embed: feats.image_embed, high_res_0: feats.high_res_0, high_res_1: feats.high_res_1,
+      point_coords: new ort.Tensor("float32", new Float32Array([x0 * sx, y0 * sy, x1 * sx, y1 * sy]), [1, 2, 2]),
+      point_labels: labels,
+    });
+    const scores = out.scores.data;
+    let best = 0;
+    for (let i = 1; i < 3; i++) if (scores[i] > scores[best]) best = i;
+    const m = maskCrop(out.masks.data, best * 256 * 256, height, width, taps);
+    if (progress) await progress(k + 1, boxes.length);
+    if (!m) continue;
+    if (m.area > maxMaskToBox * (x1 - x0 + 1) * (y1 - y0 + 1)) { oversized++; continue; }
+    if (m.area >= minArea) proposals.push({ score: scores[best], box: boxes[k], mask: m });
+  }
+  const tDecode = performance.now() - t1;
+  const kept = [];
+  for (const p of proposals.sort((a, b) => b.score - a.score)) {
+    const dup = kept.some((q) => { const i = overlap(p.mask, q.mask); return i / (p.mask.area + q.mask.area - i) >= duplicateIou; });
+    if (!dup) kept.push(p);
+  }
+  const specimens = kept.map((p) => ({ score: p.score, box: p.box, mask: largestComponent(p.mask) }));
+  return { specimens, oversized, proposals: proposals.length, feats, ms: { samEncode: tEncode, samDecode: tDecode } };
+}
+
+// A label image (0 = background, n = specimen n), for comparing with SEF's own export.
+function labelImage(specimens, height, width) {
+  const out = new Uint16Array(height * width);
+  specimens.forEach(({ mask: m }, n) => {
+    for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) if (m.data[y * m.w + x]) out[(y + m.y) * width + x + m.x] = n + 1;
+  });
+  return out;
+}
+
+// SAM's mask for one box drawn by the user (best of the three masks), largest part kept.
+async function boxMask(ort, decoder, feats, height, width, box) {
+  const [x0, y0, x1, y1] = box, sx = 1024 / width, sy = 1024 / height;
+  const out = await decoder.run({
+    image_embed: feats.image_embed, high_res_0: feats.high_res_0, high_res_1: feats.high_res_1,
+    point_coords: new ort.Tensor("float32", new Float32Array([x0 * sx, y0 * sy, x1 * sx, y1 * sy]), [1, 2, 2]),
+    point_labels: new ort.Tensor("int32", new Int32Array([2, 3]), [1, 2]),
+  });
+  const scores = out.scores.data;
+  let best = 0;
+  for (let i = 1; i < 3; i++) if (scores[i] > scores[best]) best = i;
+  const m = maskCrop(out.masks.data, best * 256 * 256, height, width, { ty: upsampleTaps(256, height), tx: upsampleTaps(256, width) });
+  return m ? { score: scores[best], mask: largestComponent(m) } : null;
+}
+
+// SAM's mask for one clicked point (one_point_prompt): of the three masks, those covering at most half
+// the image; the best scoring one, its largest part kept. SAM pads a point prompt as it does in Python.
+async function pointMask(ort, decoder, feats, height, width, x, y) {
+  const out = await decoder.run({
+    image_embed: feats.image_embed, high_res_0: feats.high_res_0, high_res_1: feats.high_res_1,
+    point_coords: new ort.Tensor("float32", new Float32Array([x * (1024 / width), y * (1024 / height)]), [1, 1, 2]),
+    point_labels: new ort.Tensor("int32", new Int32Array([1]), [1, 1]),
+  });
+  const scores = out.scores.data, taps = { ty: upsampleTaps(256, height), tx: upsampleTaps(256, width) };
+  let best = null;
+  for (let i = 0; i < 3; i++) {
+    const m = maskCrop(out.masks.data, i * 256 * 256, height, width, taps);
+    if (m && m.area <= 0.5 * height * width && (!best || scores[i] > best.score)) best = { score: scores[i], mask: m };
+  }
+  return best ? { score: best.score, mask: largestComponent(best.mask) } : null;
+}
+
+// Masks lying inside a larger mask, and piles (remove_nested_polygons): a mask with at least 95 % of its
+// area inside a larger one is nested in the smallest such mask. Nested masks covering under half of their
+// container are dropped; a container holding 3 or more masks and over 10 times the median area is a pile
+// of touching specimens, so it is dropped and the specimens inside kept. Returns {kept, removed, groups}.
+function removeNested(specimens, { insideFraction = 0.95, maxCover = 0.5, minGroup = 3, groupRatio = 10 } = {}) {
+  const area = specimens.map((s) => s.mask.area), nested = new Map();
+  specimens.forEach((s, i) => {
+    if (!(area[i] > 0)) return;
+    let container = -1;
+    specimens.forEach((o, j) => {
+      if (j === i || !(area[j] > area[i])) return;
+      const a = s.mask, b = o.mask;
+      if (a.x >= b.x + b.w || b.x >= a.x + a.w || a.y >= b.y + b.h || b.y >= a.y + a.h) return;
+      if (overlap(a, b) >= insideFraction * area[i] && (container < 0 || area[j] < area[container])) container = j;
+    });
+    if (container >= 0) { if (!nested.has(container)) nested.set(container, []); nested.get(container).push(i); }
+  });
+  const sorted = area.slice().sort((p, q) => p - q), n = sorted.length;
+  const median = n ? (n % 2 ? sorted[(n - 1) / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2) : 0;
+  const removed = new Set();
+  let groups = 0;
+  for (const [c, members] of nested) {
+    if (members.length >= minGroup && area[c] > groupRatio * median) { removed.add(c); groups++; }
+    else if (members.reduce((t, k) => t + area[k], 0) < maxCover * area[c]) members.forEach((k) => removed.add(k));
+  }
+  return { kept: specimens.filter((_, i) => !removed.has(i)), removed: [...removed].sort((p, q) => p - q), groups };
+}
+
+/* ---- sef_worker.mjs ---- */
+// The models run here, in a background worker, so the page stays responsive while they work (stage 3).
+// The page sends the model files once, then asks for a detection, a box prompt or a point prompt; the
+// image encoding from the last detection stays here for the box and point tools. Uses sef_core.
+
+let ort = null, ep = null, sessions = {}, feats = null;
+const models = {}; // role -> bytes, kept so that a change of device needs no new download
+
+const handlers = {
+  async init({ ortUrl, wasmPaths, threads }) {
+    ort = await import(ortUrl);
+    ort.env.wasm.wasmPaths = wasmPaths;
+    ort.env.wasm.numThreads = self.crossOriginIsolated ? threads : 1; // threads need a cross-origin-isolated page
+    return { threads: ort.env.wasm.numThreads, isolated: self.crossOriginIsolated, webgpu: !!self.navigator.gpu };
+  },
+  async models({ files }) { // {unet, enc, dec}: ArrayBuffers
+    for (const [role, bytes] of Object.entries(files)) { models[role] = new Uint8Array(bytes); delete sessions[role]; }
+    feats = null;
+    return { roles: Object.keys(models) };
+  },
+  async load({ device }, progress) {
+    if (device !== ep) { sessions = {}; feats = null; ep = device; }
+    for (const role of ["unet", "enc", "dec"]) {
+      if (sessions[role]) continue;
+      if (!models[role]) throw new Error("The model files have not been loaded yet.");
+      progress(`Preparing the models: ${{ unet: "U-Net", enc: "SAM encoder", dec: "SAM decoder" }[role]}…`);
+      sessions[role] = await ort.InferenceSession.create(models[role], { executionProviders: [ep] });
+    }
+    return { device: ep };
+  },
+  async detect({ rgb, height, width }, progress) {
+    const t1 = performance.now();
+    const { prob, edge, tiles } = await unetInterior(ort, sessions.unet, rgb, height, width, { batch: 8, progress: (a, b) => progress(`Finding specimens (U-Net): tile ${a} of ${b}`) });
+    const boxes = promptBoxes(prob, height, width);
+    progress(`Outlining ${boxes.length} candidate${boxes.length === 1 ? "" : "s"} (SAM): encoding the image…`);
+    const sam = await samMasks(ort, sessions.enc, sessions.dec, rgb, height, width, boxes, { progress: (a, b) => { if (a % 3 === 0 || a === b) progress(`Outlining specimens (SAM): ${a} of ${b}`); } });
+    feats = sam.feats;
+    return { prob, edge, tiles, boxes, specimens: sam.specimens, oversized: sam.oversized, ms: sam.ms, seconds: (performance.now() - t1) / 1000 };
+  },
+  async box({ box, height, width }) {
+    if (!feats) throw new Error("Detect specimens first: adding uses the image encoding made then.");
+    return boxMask(ort, sessions.dec, feats, height, width, box);
+  },
+  async point({ x, y, height, width }) {
+    if (!feats) throw new Error("Detect specimens first: adding uses the image encoding made then.");
+    return pointMask(ort, sessions.dec, feats, height, width, x, y);
+  },
+  async forget() { feats = null; return {}; }, // a new image: the old encoding no longer applies
+};
+
+// Large typed arrays in a result are moved to the page, not copied.
+function transfers(value, out = new Set()) {
+  if (ArrayBuffer.isView(value)) out.add(value.buffer);
+  else if (Array.isArray(value)) value.forEach((v) => transfers(v, out));
+  else if (value && typeof value === "object") Object.values(value).forEach((v) => transfers(v, out));
+  return [...out];
+}
+self.onmessage = async (e) => {
+  const { id, type, args } = e.data;
+  try {
+    const result = await handlers[type](args || {}, (text) => self.postMessage({ id, progress: text }));
+    self.postMessage({ id, result }, transfers(result));
+  } catch (err) {
+    self.postMessage({ id, error: String((err && err.message) || err) });
+  }
+};
+
+</script>
 <script type="module">
-import * as ort from "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.webgpu.min.mjs";
-ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
-ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(8, navigator.hardwareConcurrency || 4) : 1;
+const ORT_URL = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.webgpu.min.mjs", ORT_WASM = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
 /* ---- sef_core.mjs ---- */
 // SEF detection in JavaScript, following segmenteveryforam.predict_with_box_prompts.
 // Pure functions: the caller passes ONNX Runtime's `ort` and the three sessions.
@@ -1301,30 +1697,88 @@ function fail(text) { say(text, "error"); throw Object.assign(new Error(text), {
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const num = (id) => { const v = $(id).value.trim(); if (v === "") return null; const x = Number(v); return Number.isFinite(x) ? x : NaN; };
 
-// ---------- models ----------
+// ---------- models: downloaded from Hugging Face once and kept by the browser, or picked from this computer ----------
+// The files are pinned by size and SHA-256 (when known), so a changed file on the server is never used unnoticed.
+const MODEL_REPO = "Geogabriel/SegmentEveryForam-onnx", MODEL_REVISION = "main";
+const MODELS = {"unet": {"file": "unet.onnx", "bytes": null, "sha256": null}, "enc": {"file": "sam_encoder.onnx", "bytes": null, "sha256": null}, "dec": {"file": "sam_decoder.onnx", "bytes": null, "sha256": null}}; // role -> { file, bytes, sha256 }
+const MODEL_CACHE = "sef-models-v1", ROLES = ["unet", "enc", "dec"];
+const modelBase = new URLSearchParams(location.search).get("models") || `https://huggingface.co/${MODEL_REPO}/resolve/${MODEL_REVISION}/`;
+const modelUrl = (role) => new URL(MODELS[role].file, new URL(modelBase, location.href)).href;
+const totalMB = () => (ROLES.every((r) => MODELS[r].bytes) ? Math.round(ROLES.reduce((a, r) => a + MODELS[r].bytes, 0) / 1e6) : 165);
+
 function modelRole(name) {
   const n = name.toLowerCase();
   return n.includes("unet") ? "unet" : n.includes("encoder") ? "enc" : n.includes("decoder") ? "dec" : null;
 }
+async function openCache() { try { return self.caches ? await caches.open(MODEL_CACHE) : null; } catch { return null; } }
+async function cachedRoles() { const c = await openCache(); if (!c) return []; const out = []; for (const r of ROLES) if (await c.match(modelUrl(r))) out.push(r); return out; }
+async function downloadModel(role, report) { // with progress; checked against the pinned size and hash before it is kept
+  const url = modelUrl(role), response = await fetch(url, { mode: "cors" });
+  if (!response.ok) throw new Error(`Could not download ${MODELS[role].file} (HTTP ${response.status}).`);
+  const total = +response.headers.get("content-length") || MODELS[role].bytes || 0, reader = response.body.getReader(), chunks = [];
+  let got = 0;
+  for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); got += value.length; report(got, total); }
+  const bytes = new Uint8Array(got); let o = 0; for (const c of chunks) { bytes.set(c, o); o += c.length; }
+  if (MODELS[role].bytes && got !== MODELS[role].bytes) throw new Error(`${MODELS[role].file} arrived with ${got} bytes, not the expected ${MODELS[role].bytes}. Try again.`);
+  if (MODELS[role].sha256 && (await sha256(bytes)) !== MODELS[role].sha256) throw new Error(`${MODELS[role].file} does not match the expected file (SHA-256). Try again.`);
+  const c = await openCache(); if (c) try { await c.put(url, new Response(bytes, { headers: { "Content-Type": "application/octet-stream", "Content-Length": String(got) } })); } catch { /* full storage: works without keeping */ }
+  return bytes;
+}
+// The models' bytes, from the browser's store, Hugging Face or the files picked here; sent to the worker once.
+async function ensureModels() {
+  if (S.modelsSent) return;
+  const files = {}, info = {};
+  if (S.picked) {
+    for (const r of ROLES) { files[r] = await S.picked[r].arrayBuffer(); info[r] = { file: S.picked[r].name, bytes: S.picked[r].size, source: "picked from this computer" }; }
+  } else {
+    const c = await openCache(), done = {};
+    for (const r of ROLES) {
+      const hit = c && (await c.match(modelUrl(r)));
+      if (hit) { files[r] = await hit.arrayBuffer(); done[r] = files[r].byteLength; continue; }
+      files[r] = (await downloadModel(r, (got, total) => { done[r] = got;
+        const all = ROLES.reduce((a, k) => a + (done[k] || 0), 0);
+        say(`Downloading the models (first time only): ${(all / 1e6).toFixed(0)} of ${totalMB()} MB…`); })).buffer;
+    }
+    for (const r of ROLES) info[r] = { file: MODELS[r].file, bytes: files[r].byteLength, source: modelUrl(r) };
+  }
+  for (const r of ROLES) info[r].sha256 = await sha256(new Uint8Array(files[r]));
+  S.modelInfo = info;
+  await call("models", { files }, Object.values(files));
+  S.modelsSent = true; showModels();
+}
+async function showModels() {
+  if (S.picked) { $("models-note").textContent = `Using ${ROLES.map((r) => S.picked[r].name).join(", ")} from this computer.`; $("l-models").classList.add("ready"); return; }
+  const have = await cachedRoles();
+  $("models-note").textContent = have.length === 3 ? "Ready: kept in this browser from an earlier visit." :
+    `About ${totalMB()} MB, downloaded from Hugging Face the first time you detect specimens, then kept in this browser.`;
+  $("models-state").classList.toggle("ready", have.length === 3);
+}
 $("f-models").addEventListener("change", (e) => {
-  for (const f of e.target.files) { const role = modelRole(f.name); if (role) { S.files[role] = f; delete S.sessions[role]; } }
-  const have = ["unet", "enc", "dec"].filter((r) => S.files[r]);
-  $("models-note").textContent = have.length === 3
-    ? `Ready: ${S.files.unet.name}, ${S.files.enc.name}, ${S.files.dec.name}.`
-    : `Picked ${have.length} of 3. Choose unet.onnx, sam_encoder.onnx and sam_decoder.onnx together.`;
-  $("l-models").classList.toggle("ready", have.length === 3);
+  const picked = { ...(S.pickedPartial || {}) };
+  for (const f of e.target.files) { const role = modelRole(f.name); if (role) picked[role] = f; }
+  const have = ROLES.filter((r) => picked[r]);
+  if (have.length === 3) { S.picked = picked; S.pickedPartial = null; S.modelsSent = false; S.feats = false; showModels(); }
+  else { S.pickedPartial = picked; $("models-note").textContent = `Picked ${have.length} of 3. Choose unet.onnx, sam_encoder.onnx and sam_decoder.onnx together.`; }
   refreshButtons();
 });
-for (const r of document.querySelectorAll("input[name=ep]")) r.addEventListener("change", () => { S.sessions = {}; S.feats = null; });
-if (!navigator.gpu) { document.querySelector("input[value=wasm]").checked = true; document.querySelector("input[value=webgpu]").disabled = true; }
+for (const r of document.querySelectorAll("input[name=ep]")) r.addEventListener("change", () => { S.feats = false; });
 
+// ---------- the worker ----------
+const worker = new Worker(URL.createObjectURL(new Blob([document.getElementById("worker-src").textContent], { type: "text/javascript" })), { type: "module" });
+const pending = new Map(); let nextId = 0;
+worker.onmessage = (e) => { const { id, progress, result, error } = e.data, p = pending.get(id); if (!p) return;
+  if (progress !== undefined) { say(progress); return; }
+  pending.delete(id); error ? p.reject(Object.assign(new Error(error), {})) : p.resolve(result); };
+worker.onerror = (e) => { for (const p of pending.values()) p.reject(new Error(e.message || "The background worker stopped.")); pending.clear(); };
+function call(type, args, transfer = []) { return new Promise((resolve, reject) => { const id = nextId++; pending.set(id, { resolve, reject }); worker.postMessage({ id, type, args }, transfer); }); }
+const workerReady = call("init", { ortUrl: new URL(ORT_URL, location.href).href, wasmPaths: new URL(ORT_WASM, location.href).href, threads: Math.min(8, navigator.hardwareConcurrency || 4) })
+  .then((r) => { S.runtime = r; if (!r.webgpu) { document.querySelector("input[value=wasm]").checked = true; document.querySelector("input[value=webgpu]").disabled = true; } return r; });
 async function sessions() {
-  const ep = document.querySelector("input[name=ep]:checked").value;
-  if (S.ep !== ep) { S.sessions = {}; S.ep = ep; }
-  for (const role of ["unet", "enc", "dec"])
-    if (!S.sessions[role]) S.sessions[role] = await ort.InferenceSession.create(new Uint8Array(await S.files[role].arrayBuffer()), { executionProviders: [ep] });
-  return S.sessions;
+  await workerReady; await ensureModels();
+  const device = document.querySelector("input[name=ep]:checked").value;
+  await call("load", { device }); S.ep = device;
 }
+showModels();
 
 // ---------- image ----------
 async function readImage(file) {
@@ -1338,7 +1792,8 @@ async function readImage(file) {
 async function useImage(file) {
   if (!/\.(png|jpe?g)$/i.test(file.name)) fail("Choose a PNG or JPEG image (browsers cannot open TIFF files).");
   S.image = await readImage(file);
-  S.imageFile = file; S.feats = null; S.specimens = []; S.history = []; S.selected = null; S.initialCount = 0; S.initial = new Set(); S.segmentation = null;
+  if (S.feats) call("forget").catch(() => {});
+  S.imageFile = file; S.feats = false; S.specimens = []; S.history = []; S.selected = null; S.initialCount = 0; S.initial = new Set(); S.segmentation = null;
   S.edits = {}; S.sizeFilters = []; S.mergeFirst = null; S.fixing = null; S.detection = null; S.marked = new Set(); S.classes = DEFAULT_CLASSES.slice(); renderClasses();
   S.view = { x0: 0, y0: 0, x1: S.image.width, y1: S.image.height };
   S.original = new OffscreenCanvas(S.image.width, S.image.height); // the photo without masks, for Compare with original
@@ -1364,17 +1819,15 @@ for (const ev of ["dragover", "drop"]) document.addEventListener(ev, (e) => {
 $("detect").addEventListener("click", () => guard(detect));
 async function detect() {
   if (!S.image) fail("Choose an image first.");
-  if (["unet", "enc", "dec"].some((r) => !S.files[r])) fail("Choose the three model files first.");
   S.busy = true; refreshButtons();
   const t0 = performance.now();
   say("Loading the models…"); await tick();
-  const { unet, enc, dec } = await sessions();
+  await sessions();
   const { rgb, width: W, height: H } = S.image, t1 = performance.now();
-  const { prob, edge, tiles } = await unetInterior(ort, unet, rgb, H, W, { batch: 8, progress: async (a, b) => { say(`Finding specimens (U-Net): tile ${a} of ${b}`); await tick(); } });
-  const boxes = promptBoxes(prob, H, W);
-  say(`Outlining ${plural(boxes.length, "candidate")} (SAM): encoding the image…`); await tick();
-  const sam = await samMasks(ort, enc, dec, rgb, H, W, boxes, { progress: async (a, b) => { if (a % 3 === 0 || a === b) { say(`Outlining specimens (SAM): ${a} of ${b}`); await tick(); } } });
-  S.feats = sam.feats;
+  // Runs in the worker; a copy of the pixels goes there, so the page keeps its own.
+  const sam = await call("detect", { rgb: rgb.slice(), height: H, width: W });
+  const { prob, edge, tiles, boxes } = sam;
+  S.feats = true; // the encoding of this image is in the worker, for the box and point tools
   const nested = removeNested(sam.specimens);
   S.history = []; S.selected = null;
   S.specimens = nested.kept.map((s) => ({ ...s, ring: traceRing(s.mask) }));
@@ -1382,11 +1835,11 @@ async function detect() {
   // Kept for the segmentation-steps figure in the export.
   S.detection = { prob, edge, boxes, masks: S.specimens.map((s) => s.mask), dropped: nested.removed.length }; S.marked = new Set();
   S.edits = {}; S.sizeFilters = []; S.mergeFirst = null; S.fixing = null;
-  const seconds = (performance.now() - t1) / 1000, small = nested.removed.length - nested.groups;
+  const seconds = sam.seconds, small = nested.removed.length - nested.groups;
   S.segmentation = { source: "U-Net and SAM 2.1 box prompts", masks_from_models: sam.specimens.length, device: S.ep, sam_size: "tiny",
     nested_masks_removed: small, merged_group_masks_removed: nested.groups, oversized_masks_dropped: sam.oversized, seconds: +seconds.toFixed(2),
-    detection_timing: { tiles, boxes: boxes.length, unet_s: +((performance.now() - t1) / 1000 - (sam.ms.samEncode + sam.ms.samDecode) / 1000).toFixed(2),
-      sam_encode_s: +(sam.ms.samEncode / 1000).toFixed(2), sam_masks_s: +(sam.ms.samDecode / 1000).toFixed(2), model_loading_s: +((t1 - t0) / 1000).toFixed(2) } };
+    detection_timing: { tiles, boxes: boxes.length, unet_s: +(seconds - (sam.ms.samEncode + sam.ms.samDecode) / 1000).toFixed(2),
+      sam_encode_s: +(sam.ms.samEncode / 1000).toFixed(2), sam_masks_s: +(sam.ms.samDecode / 1000).toFixed(2), model_loading_s: +((t1 - t0) / 1000).toFixed(2), threads: S.ep === "wasm" ? S.runtime.threads : undefined } };
   rebuild();
   let text = `Detected ${S.specimens.length} specimens with ${S.ep === "webgpu" ? "the graphics card (WebGPU)" : "the processor (WebAssembly)"} in ${seconds.toFixed(1)} s`;
   if (small) text += ` (and dropped ${plural(small, "small mask")} lying inside larger ones)`;
@@ -1551,7 +2004,7 @@ async function addWithPoint(x, y) {
   if (covered) fail("Click an unmasked specimen to add it.");
   if (!S.feats) fail("Detect specimens first: adding uses the image encoding made then.");
   S.busy = true; refreshButtons(); say("Outlining the specimen…"); await tick();
-  const r = await pointMask(ort, S.sessions.dec, S.feats, H, W, x, y), m = r && r.mask;
+  const r = await call("point", { x, y, height: H, width: W }), m = r && r.mask;
   if (!m || m.area < 3) fail("SAM did not find a specimen at that point. Try the box tool instead.");
   if (!(px >= m.x && py >= m.y && px < m.x + m.w && py < m.y + m.h && m.data[(py - m.y) * m.w + px - m.x])) fail("SAM did not find a specimen containing that point.");
   remember(); S.specimens.push({ score: r.score, box: [m.x, m.y, m.x + m.w - 1, m.y + m.h - 1], mask: m, ring: traceRing(m) });
@@ -1564,7 +2017,7 @@ async function addWithBox(a, b) {
   if (box[2] - box[0] < 4 || box[3] - box[1] < 4) { draw(); fail("Drag a box around the specimen (press, drag and release)."); }
   if (!S.feats) fail("Detect specimens first: the box tool uses the image encoding made then.");
   S.busy = true; refreshButtons(); say("Outlining the specimen in the box…"); await tick();
-  const r = await boxMask(ort, S.sessions.dec, S.feats, H, W, box);
+  const r = await call("box", { box, height: H, width: W });
   if (!r || r.mask.area < 3) fail("SAM found no specimen in that box. Try a slightly larger box.");
   remember(); S.specimens.push({ score: r.score, box, mask: r.mask, ring: traceRing(r.mask) });
   S.selected = S.specimens.length - 1; rebuild();
@@ -1866,7 +2319,7 @@ async function processingLog(ppm, meta, n) {
   Object.assign(calibrationLog, { pixels_per_meter: ppm, pixels_per_um: ppm * 1e-6 });
   const models = {};
   for (const [role, key] of [["unet", "unet"], ["sam_encoder", "enc"], ["sam_decoder", "dec"]])
-    if (S.files[key]) models[role] = { file: S.files[key].name, bytes: S.files[key].size, sha256: await fileHash(S.files[key]) };
+    if (S.modelInfo && S.modelInfo[key]) models[role] = { ...S.modelInfo[key] };
   if (Object.keys(models).length) models.device = S.ep;
   const log = { log_format: LOG_FORMAT, created: new Date().toISOString().replace(/\.\d+Z$/, "+00:00"),
     software: { segmenteveryforam: APP_VERSION, onnxruntime_web: ORT_VERSION, browser: navigator.userAgent }, interface: "browser",
@@ -1982,8 +2435,7 @@ function renderScale() {
     (ppm ? ` Calibration: ${(ppm * 1e-6).toFixed(4)} px per µm.` : "");
 }
 function refreshButtons() {
-  const models = ["unet", "enc", "dec"].every((r) => S.files[r]);
-  $("detect").disabled = S.busy || !models || !S.image;
+  $("detect").disabled = S.busy || !S.image;
   $("export").disabled = S.busy || !S.specimens.length;
   $("export-zip").disabled = S.busy || !S.specimens.length;
 }
