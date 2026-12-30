@@ -1699,8 +1699,8 @@ const num = (id) => { const v = $(id).value.trim(); if (v === "") return null; c
 
 // ---------- models: downloaded from Hugging Face once and kept by the browser, or picked from this computer ----------
 // The files are pinned by size and SHA-256 (when known), so a changed file on the server is never used unnoticed.
-const MODEL_REPO = "Geogabriel/SegmentEveryForam-onnx", MODEL_REVISION = "main";
-const MODELS = {"unet": {"file": "unet.onnx", "bytes": null, "sha256": null}, "enc": {"file": "sam_encoder.onnx", "bytes": null, "sha256": null}, "dec": {"file": "sam_decoder.onnx", "bytes": null, "sha256": null}}; // role -> { file, bytes, sha256 }
+const MODEL_REPO = "Geogabriel/SegmentEveryForam-onnx", MODEL_REVISION = "31a10c804304e684b677dcdf87c505a96c6e39ce";
+const MODELS = {"unet": {"file": "unet.onnx", "bytes": 8658009, "sha256": "01d1abdd0026092f52c1f81477eaab634ba1132fb0599147cbccb7bf315a2ddb"}, "enc": {"file": "sam_encoder.onnx", "bytes": 134328901, "sha256": "444fdfcffdb9b89531b1f87451179ffdd6541abf92c0570904170e7891633039"}, "dec": {"file": "sam_decoder.onnx", "bytes": 20619506, "sha256": "fac31cc65ba24fc5ec5a27c6787f92f0b8a9d8a72c253e8c3faf7f1b500b1c97"}}; // role -> { file, bytes, sha256 }
 const MODEL_CACHE = "sef-models-v1", ROLES = ["unet", "enc", "dec"];
 const modelBase = new URLSearchParams(location.search).get("models") || `https://huggingface.co/${MODEL_REPO}/resolve/${MODEL_REVISION}/`;
 const modelUrl = (role) => new URL(MODELS[role].file, new URL(modelBase, location.href)).href;
