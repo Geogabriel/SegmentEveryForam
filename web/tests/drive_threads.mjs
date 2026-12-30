@@ -1,0 +1,16 @@
+import puppeteer from "puppeteer-core"; import fs from "fs";
+const b = await puppeteer.launch({ executablePath: "/usr/bin/google-chrome", headless: true, args: ["--no-sandbox"], protocolTimeout: 1200000, userDataDir: "/tmp/sef-profile2" });
+const p = await b.newPage(); await p.setViewport({ width: 1400, height: 1000 });
+const errors = []; p.on("pageerror", (e) => errors.push(e.message)); p.on("console", (m) => { if (["error", "warn"].includes(m.type()) && !/404/.test(m.text())) errors.push(m.text().slice(0, 200)); });
+await p.goto("http://localhost:8765/site_local/index.html?models=http://localhost:8766/");
+await p.waitForFunction(() => self.crossOriginIsolated, { timeout: 20000 }).catch(() => {});
+await p.waitForFunction(() => window.SEF && SEF.state.runtime, { timeout: 30000 }).catch(() => {});
+console.log("isolated:", await p.evaluate(() => self.crossOriginIsolated), "| cores:", await p.evaluate(() => navigator.hardwareConcurrency), "| runtime:", JSON.stringify(await p.evaluate(() => window.SEF && SEF.state.runtime)));
+await (await p.$("#f-image")).uploadFile("forams_example_3.jpg");
+await p.waitForFunction(() => !document.getElementById("workspace").classList.contains("hidden"));
+await p.evaluate(() => { const r = document.querySelector("input[value=wasm]"); r.checked = true; r.dispatchEvent(new Event("change")); });
+const t = Date.now(); await p.click("#detect");
+await p.waitForFunction(() => /^Detected|wrong|Could not/.test(document.getElementById("status").textContent), { timeout: 1100000 });
+console.log("status:", await p.evaluate(() => document.getElementById("status").textContent), `(${((Date.now() - t) / 1000).toFixed(0)} s incl. download)`);
+console.log("timing:", JSON.stringify(await p.evaluate(() => SEF.state.segmentation && SEF.state.segmentation.detection_timing)));
+console.log("errors:", errors.slice(0, 6)); await b.close();

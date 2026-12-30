@@ -149,3 +149,6 @@ space_build/
 # Desktop shortcut files made by tools/make_desktop_shortcut.py
 /SegmentEveryForam.bat
 /SegmentEveryForam.sh
+
+# built browser site (published from the gh-pages branch)
+/web/site/
