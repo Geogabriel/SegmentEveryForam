@@ -1,0 +1,15 @@
+import puppeteer from "puppeteer-core"; import fs from "fs";
+const b = await puppeteer.launch({ executablePath: "/usr/bin/google-chrome", headless: true, args: ["--no-sandbox"] });
+const p = await b.newPage(); const errors = []; p.on("pageerror", (e) => errors.push(e.message));
+const cdp = await p.createCDPSession(); fs.mkdirSync("dl", { recursive: true }); for (const f of fs.readdirSync("dl")) fs.unlinkSync("dl/" + f);
+await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: process.cwd() + "/dl" });
+await p.goto("http://localhost:8765/index_local.html");
+await (await p.$("#f-image")).uploadFile("forams_example_3.jpg");
+await p.waitForFunction(() => !document.getElementById("workspace").classList.contains("hidden"));
+await p.evaluate(async () => { const r = await fetch("ref/forams_example_3_labels.u16"); SEF.loadLabels(new Uint16Array(await r.arrayBuffer())); });
+await p.type("#scale-um", "100"); await p.click("#export"); await new Promise((r) => setTimeout(r, 2500));
+console.log("status:", await p.evaluate(() => document.getElementById("status").textContent));
+const files = fs.readdirSync("dl"); console.log("downloads:", files);
+const log = JSON.parse(fs.readFileSync("dl/" + files.find((f) => f.endsWith(".json"))));
+console.log("log:", log.software.segmenteveryforam, "| export", JSON.stringify(log.export), "| CSV same as desktop text columns:", fs.readFileSync("dl/" + files.find((f) => f.endsWith(".csv")), "utf8").split("\n").length, "lines | errors", errors);
+await b.close();
