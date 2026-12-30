@@ -2,6 +2,7 @@
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24554300.svg)](https://doi.org/10.5281/zenodo.24554300)
 [![Try it live on Hugging Face](https://img.shields.io/badge/Try%20it%20live-Hugging%20Face%20Space-FFD21E?logo=huggingface&logoColor=black)](https://huggingface.co/spaces/Geogabriel/SegmentEveryForam)
+[![Run it in your browser](https://img.shields.io/badge/Run%20it-in%20your%20browser-3CB4A0)](https://geogabriel.github.io/SegmentEveryForam/)
 
 <p align="center">
   <img src="docs/source/_static/images/unet-sam-overlay-a.png" alt="U-Net prediction overlay and SAM box prompts on a foraminifera microscope image" width="48%">
@@ -31,6 +32,7 @@ A 72-second walkthrough on the [live Space](https://huggingface.co/spaces/Geogab
 | [Local Jupyter notebook](notebooks/SegmentEveryForam_workflow.ipynb) | Notebook cells and the interactive `ForamPlot` editor | Your computer |
 | [Google Colab notebook](https://colab.research.google.com/github/Geogabriel/SegmentEveryForam/blob/main/notebooks/SegmentEveryForam_colab.ipynb) | Notebook cells in your browser | A Colab GPU runtime |
 | [Online app](https://huggingface.co/spaces/Geogabriel/SegmentEveryForam) | The web app in your browser, nothing to install | A shared Hugging Face GPU (free daily quota) |
+| [Browser app](https://geogabriel.github.io/SegmentEveryForam/) (test build) | The same review tools and exports as a web page, nothing to install; images never leave your computer | Your computer, inside the browser: its graphics card (WebGPU), otherwise the CPU |
 | [Desktop app](#install-the-desktop-app-one-click) | The same app in its own window, opened from a desktop icon | Your computer: its NVIDIA GPU if it has one, otherwise the CPU |
 | [Gradio web app prototype](#try-it-in-colab) | A dedicated page for uploads, mask edits, calibration, and exports | A Colab GPU runtime, or your own computer (GPU or CPU) |
 
@@ -245,6 +247,10 @@ The two example images contain both planktic and benthic foraminifera. The U-Net
 **Try it live:** <https://huggingface.co/spaces/Geogabriel/SegmentEveryForam>. No installation is needed; the examples open instantly, and each visitor gets a daily allowance of free GPU time, which is larger when signed in to Hugging Face.
 
 The app runs on a free Hugging Face [ZeroGPU](https://huggingface.co/docs/hub/en/spaces-zerogpu) Space, where it borrows a GPU only while segmenting an image or adding a specimen. `python tools/build_space.py` assembles the Space's files; [`docs/huggingface_space.md`](docs/huggingface_space.md) explains how to create and update the Space.
+
+### Run it in your browser
+
+**Open:** <https://geogabriel.github.io/SegmentEveryForam/> (test build). The models run in the browser itself with [ONNX Runtime Web](https://onnxruntime.ai/docs/tutorials/web/), so there is nothing to install and the image is never uploaded. The first detection downloads the three models (164 MB) from [Geogabriel/SegmentEveryForam-onnx](https://huggingface.co/Geogabriel/SegmentEveryForam-onnx); the browser keeps them for later visits. It has the desktop app's review tools (remove, add with a click or a box, merge, split, brush fix, class tags, size and measurement filters, compare with the original) and the same exports (`foram_data.csv`, `foram_summary.csv`, label mask, specimen crops and masks, figures and `processing_log.json`). On a laptop, example 2 took 8 s on the graphics card (WebGPU, in Chrome or Edge) and 19 s on an 8-core CPU. PNG and JPEG images only, since browsers do not open TIFF. The source is in `web/` on the [`browser-app`](https://github.com/Geogabriel/SegmentEveryForam/tree/browser-app/web) branch.
 
 ## Models
 
