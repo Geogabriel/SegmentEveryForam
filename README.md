@@ -17,7 +17,7 @@
 
 It is built on [Segmenteverygrain](https://github.com/zsylvester/segmenteverygrain) (Sylvester et al., 2025).
 
-> **Development status:** SegmentEveryForam is currently under active development.
+> **Status:** pre-1.0.
 
 ## Demo
 
