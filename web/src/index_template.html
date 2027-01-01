@@ -73,7 +73,7 @@
     </div>
     <div class="card">
       <h2>2. Image</h2>
-      <label class="file" id="l-image"><span>Choose a microscope image</span><small id="image-note">PNG or JPEG, or drop it anywhere on the page</small><input type="file" id="f-image" accept="image/png,image/jpeg"></label>
+      <label class="file" id="l-image"><span>Choose a microscope image</span><small id="image-note">PNG, JPEG or TIFF, or drop it anywhere on the page</small><input type="file" id="f-image" accept="image/png,image/jpeg,image/tiff,.tif,.tiff"></label>
       <div class="row"><button id="detect" disabled>Detect specimens</button><span id="count"></span></div>
     </div>
   </div>
@@ -155,6 +155,9 @@
     </div>
   </div>
 </main>
+<script>
+__VENDOR__
+</script>
 <script type="text/plain" id="worker-src">
 __WORKER__
 </script>

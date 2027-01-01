@@ -116,7 +116,26 @@ async function sessions() {
 showModels();
 
 // ---------- image ----------
+// TIFF, which browsers cannot open themselves, goes through UTIF (with pako for Deflate). As in the desktop app
+// (Pillow), the first page is used and any transparency channel is dropped; 16-bit values become 8-bit (high byte).
+const isTiff = (file) => /\.tiff?$/i.test(file.name) || /^image\/tiff$/i.test(file.type);
+async function readTiff(file) {
+  const buf = await file.arrayBuffer();
+  let ifd;
+  try {
+    const ifds = UTIF.decode(buf);
+    ifd = ifds.find((d) => d.t256 && d.t257);
+    if (!ifd) throw new Error("no image in the file");
+    if ([6, 7].includes(ifd.t259 && ifd.t259[0])) fail("This TIFF is JPEG-compressed, which the browser version cannot read yet. Save it as PNG, or as an uncompressed or LZW TIFF, or use the desktop app.");
+    UTIF.decodeImage(buf, ifd);
+  } catch (e) { if (e.shown) throw e; fail(`Could not read this TIFF file (${e.message || e}). Save it as PNG or an uncompressed or LZW TIFF and try again.`); }
+  const width = ifd.width, height = ifd.height, rgba = new Uint8ClampedArray(UTIF.toRGBA8(ifd)), rgb = new Uint8Array(width * height * 3);
+  if (!width || !height || rgba.length !== width * height * 4) fail("This TIFF uses a format the page cannot read yet. Save it as PNG and try again.");
+  for (let i = 0, j = 0; i < rgba.length; i += 4, j += 3) { rgb[j] = rgba[i]; rgb[j + 1] = rgba[i + 1]; rgb[j + 2] = rgba[i + 2]; rgba[i + 3] = 255; }
+  return { rgb, rgba, width, height, name: file.name };
+}
 async function readImage(file) {
+  if (isTiff(file)) return readTiff(file);
   const bmp = await createImageBitmap(file, { imageOrientation: "none", colorSpaceConversion: "none", premultiplyAlpha: "none" });
   const c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext("2d", { willReadFrequently: true });
   g.drawImage(bmp, 0, 0);
@@ -125,7 +144,7 @@ async function readImage(file) {
   return { rgb, rgba, width: bmp.width, height: bmp.height, name: file.name };
 }
 async function useImage(file) {
-  if (!/\.(png|jpe?g)$/i.test(file.name)) fail("Choose a PNG or JPEG image (browsers cannot open TIFF files).");
+  if (!/\.(png|jpe?g|tiff?)$/i.test(file.name)) fail("Choose a PNG, JPEG or TIFF image.");
   S.image = await readImage(file);
   if (S.feats) call("forget").catch(() => {});
   S.imageFile = file; S.feats = false; S.specimens = []; S.history = []; S.selected = null; S.initialCount = 0; S.initial = new Set(); S.segmentation = null;
