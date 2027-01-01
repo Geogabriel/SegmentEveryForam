@@ -36,7 +36,6 @@ point, see the
   specimen by half a pixel, so split pieces stay inside the original mask and
   the edited specimen's label mask and crop line up with the image.
   Measurements were not affected.
-
 - Re-running an installer to update no longer stops with "couldn't find
   remote ref" when the installed copy followed a branch that has since been
   deleted. The update fetches the chosen branch (`SEF_BRANCH`, default
