@@ -17,7 +17,7 @@
 
 It is built on [Segmenteverygrain](https://github.com/zsylvester/segmenteverygrain) (Sylvester et al., 2025).
 
-> **Development status:** SegmentEveryForam is currently under active development.
+> **Status:** pre-1.0.
 
 ## Demo
 
@@ -250,7 +250,7 @@ The app runs on a free Hugging Face [ZeroGPU](https://huggingface.co/docs/hub/en
 
 ### Run it in your browser
 
-**Open:** <https://geogabriel.github.io/SegmentEveryForam/> (test build). The models run in the browser itself with [ONNX Runtime Web](https://onnxruntime.ai/docs/tutorials/web/), so there is nothing to install and the image is never uploaded. The first detection downloads the three models (164 MB) from [Geogabriel/SegmentEveryForam-onnx](https://huggingface.co/Geogabriel/SegmentEveryForam-onnx); the browser keeps them for later visits. It has the desktop app's review tools (remove, add with a click or a box, merge, split, brush fix, class tags, size and measurement filters, compare with the original) and the same exports (`foram_data.csv`, `foram_summary.csv`, label mask, specimen crops and masks, figures and `processing_log.json`). On a laptop, example 2 took 8 s on the graphics card (WebGPU, in Chrome or Edge) and 19 s on an 8-core CPU. PNG and JPEG images only, since browsers do not open TIFF. The source, the model conversion scripts and the tests are in [`web/`](web/README.md).
+**Open:** <https://geogabriel.github.io/SegmentEveryForam/> (test build). The models run in the browser itself with [ONNX Runtime Web](https://onnxruntime.ai/docs/tutorials/web/), so there is nothing to install and the image is never uploaded. The first detection downloads the three models (164 MB) from [Geogabriel/SegmentEveryForam-onnx](https://huggingface.co/Geogabriel/SegmentEveryForam-onnx); the browser keeps them for later visits. It has the desktop app's review tools (remove, add with a click or a box, merge, split, brush fix, class tags, size and measurement filters, compare with the original) and the same exports (`foram_data.csv`, `foram_summary.csv`, label mask, specimen crops and masks, figures and `processing_log.json`). On a laptop, example 2 took 8 s on the graphics card (WebGPU, in Chrome or Edge) and 19 s on an 8-core CPU. It opens PNG, JPEG and TIFF (uncompressed, LZW, Deflate or PackBits; not JPEG-compressed TIFF). The source, the model conversion scripts and the tests are in [`web/`](web/README.md).
 
 ## Models
 

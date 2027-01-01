@@ -202,6 +202,27 @@ class TestGrainObject(unittest.TestCase):
         self.assertEqual(sfi.filter_grains_by_props(self.grains), self.grains)
 
 
+class TestLoadImage(unittest.TestCase):
+    def test_16_bit_greyscale_is_scaled_not_clipped(self):
+        # A 12-bit camera image stored in 16 bits: converted directly, every value over 255 would become white.
+        import os, tempfile
+        from PIL import Image
+        values = np.array([[0, 16, 2040, 4080]], dtype=np.uint16)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "grey16.tif")
+            Image.fromarray(values).save(path)
+            image = sfi.load_image(path)
+        self.assertEqual(image.shape, (1, 4, 3))
+        self.assertEqual(image.dtype, np.uint8)
+        self.assertEqual(image[0, :, 0].tolist(), [0, 1, 128, 255])  # scaled by the brightest pixel, 4080
+        self.assertTrue((image[..., 0] == image[..., 2]).all())
+
+    def test_8_bit_images_are_unchanged(self):
+        image = sfi.load_image('tests/fixtures/torrey_pines.jpg')
+        import keras
+        np.testing.assert_array_equal(image, np.array(keras.utils.load_img('tests/fixtures/torrey_pines.jpg')))
+
+
 class TestGrainPlot(unittest.TestCase):
     ''' Test GrainPlot object methods. '''
 

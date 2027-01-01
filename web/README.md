@@ -69,11 +69,12 @@ reference data from SEF):
 | `sef_edit.mjs` | `split_mask`, `merge_polygons`, `apply_fix` | split: the same decision as Python in six cases (two, three and unequal touching disks split; a disk, a disk with a bump and a real shell not); merge: the same decision at 0, 4, 12 and 40 px gaps, areas within 1.5 %; brush cuts, adds, drops crumbs under 5 % |
 | `sef_export.mjs` | `summarize_foram_morphometrics`, `save_label_png`, `export_specimens`, `plot_size_distribution`'s bins | summary of example 3, untagged and with four classes: every value within 4e-16; label mask identical to the desktop's `labels.png`; all 30 crops and masks identical to `export_specimens`; histogram bins identical to numpy's |
 | `sef_worker.mjs`, stage 3 | (the page's own model handling) | headless Chrome: first visit downloads the three files once, a second visit makes no requests; the page never froze for more than 0.15 s during a one-minute processor-only detection (before: the whole minute); under the service worker the page is isolated and ONNX Runtime used both cores of the test machine (detection 60 s → 46 s) |
+| TIFF reading (`readTiff` in `app.mjs`, `vendor/`) | `keras.utils.load_img` (Pillow) | 16 kinds of TIFF from example 3 (`tests/make_tiffs.py`, `tests/drive_tiff.mjs`): 13 give exactly the desktop's pixels (uncompressed, LZW from three writers with and without predictor, Deflate, PackBits, tiled, big-endian, greyscale, palette, RGBA, multi-page); the two 16-bit files give the file's pixels (high byte), where Pillow clips every value over 255 to white; JPEG-compressed TIFF is refused with a message |
 | `index.html` | the web app | example 3's desktop outlines give the desktop app's `foram_data.csv` (same columns and rows, values within 2e-12); the on-page summary (all specimens, and one class) identical to the desktop's `summary_table`; in headless Chrome every stage 2 tool runs without errors and both ZIPs (unedited and edited, tagged) open, with the checks above holding for the files inside |
 
 Differences from the desktop app: "Add a specimen with a box" uses the best of
 SAM's three masks, as detection does (the desktop tool asks for one mask), and
-browsers open PNG and JPEG but not TIFF. The browser keeps each mask as pixels,
+TIFF files are read with [UTIF](https://github.com/photopea/UTIF.js) (MIT) and pako's inflate (MIT and Zlib), in `vendor/`, with SEF's own LZW decoder in `vendor/utif_patches.js`; JPEG-compressed TIFF is refused with a message. The browser keeps each mask as pixels,
 where the desktop app keeps a simplified polygon, so masks made by split, merge
 or the brush differ slightly from the desktop's (merged masks about 1 % smaller
 in area; split pieces 0.98-1.00 IoU since PR #77 fixed a half-pixel shift in the
