@@ -18,8 +18,24 @@ point, see the
   whole image: 0 is background and each specimen's pixels carry its
   `foram_id`. With the original image it makes a training pair for
   fine-tuning. `segmenteveryforam.mask_io` writes and reads these masks.
+- A browser version that runs in Chrome or Edge with nothing to install:
+  <https://geogabriel.github.io/SegmentEveryForam/>. The models (U-Net and
+  SAM 2.1 Tiny as ONNX, on Hugging Face at `Geogabriel/SegmentEveryForam-onnx`)
+  run on the visitor's own computer, on the graphics card (WebGPU) or the CPU,
+  and images are never uploaded. It has the app's review tools and exports,
+  and opens PNG, JPEG and TIFF (not JPEG-compressed TIFF). Source, model
+  scripts and tests are in `web/`.
 
 ### Fixed
+
+- 16-bit greyscale images (such as a 12-bit camera image saved as a 16-bit
+  TIFF) are scaled so that their brightest pixel becomes white. Before, every
+  value above 255 was clipped to white, so most of the image could turn white
+  and detection found little. 8-bit and colour images are unchanged.
+- **Split touching specimens** and **Fix a mask** no longer move an edited
+  specimen by half a pixel, so split pieces stay inside the original mask and
+  the edited specimen's label mask and crop line up with the image.
+  Measurements were not affected.
 
 - Re-running an installer to update no longer stops with "couldn't find
   remote ref" when the installed copy followed a branch that has since been

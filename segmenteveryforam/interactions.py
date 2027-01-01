@@ -1604,8 +1604,23 @@ def load_image(fn: str) -> np.ndarray:
     Returns
     -------
     np.ndarray
-        Memory representation of loaded image.
+        Memory representation of loaded image, as 8-bit RGB.
+
+    Notes
+    -----
+    A 16- or 32-bit greyscale image (Pillow modes ``I;16*`` and ``I``, such as
+    a 12-bit camera image stored in 16 bits) is scaled so that its brightest
+    pixel becomes 255. Converting it directly would clip every value above 255
+    to white. The browser version applies the same rule.
     '''
+    from PIL import Image
+
+    with Image.open(fn) as img:
+        if img.mode in ("I;16", "I;16B", "I;16L", "I;16N", "I"):
+            values = np.clip(np.asarray(img).astype(np.int64), 0, None)
+            top = int(values.max())
+            grey = ((values * 255 + top // 2) // top).astype(np.uint8) if top > 0 else np.zeros(values.shape, np.uint8)
+            return np.repeat(grey[..., None], 3, axis=2)
     return np.array(keras.utils.load_img(fn))
 
 

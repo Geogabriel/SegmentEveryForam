@@ -117,7 +117,8 @@ showModels();
 
 // ---------- image ----------
 // TIFF, which browsers cannot open themselves, goes through UTIF (with pako for Deflate). As in the desktop app
-// (Pillow), the first page is used and any transparency channel is dropped; 16-bit values become 8-bit (high byte).
+// (Pillow), the first page is used and any transparency channel is dropped. 16-bit greyscale is scaled so that its
+// brightest pixel is 255 (load_image); 16-bit colour becomes 8-bit by its high byte, as Pillow does.
 const isTiff = (file) => /\.tiff?$/i.test(file.name) || /^image\/tiff$/i.test(file.type);
 async function readTiff(file) {
   const buf = await file.arrayBuffer();
@@ -129,7 +130,17 @@ async function readTiff(file) {
     if ([6, 7].includes(ifd.t259 && ifd.t259[0])) fail("This TIFF is JPEG-compressed, which the browser version cannot read yet. Save it as PNG, or as an uncompressed or LZW TIFF, or use the desktop app.");
     UTIF.decodeImage(buf, ifd);
   } catch (e) { if (e.shown) throw e; fail(`Could not read this TIFF file (${e.message || e}). Save it as PNG or an uncompressed or LZW TIFF and try again.`); }
-  const width = ifd.width, height = ifd.height, rgba = new Uint8ClampedArray(UTIF.toRGBA8(ifd)), rgb = new Uint8Array(width * height * 3);
+  const width = ifd.width, height = ifd.height, rgb = new Uint8Array(width * height * 3);
+  const bits = ifd.t258 ? ifd.t258[0] : 1, samples = ifd.t277 ? ifd.t277[0] : 1, photometric = ifd.t262 ? ifd.t262[0] : 1;
+  if (bits === 16 && samples === 1 && photometric === 1) { // 16-bit greyscale: scaled so the brightest pixel is 255, as the desktop app
+    const v = new DataView(ifd.data.buffer, ifd.data.byteOffset, ifd.data.byteLength), n = width * height; // UTIF has made it little-endian
+    let top = 0; for (let i = 0; i < n; i++) { const x = v.getUint16(2 * i, true); if (x > top) top = x; }
+    const rgba = new Uint8ClampedArray(n * 4);
+    for (let i = 0; i < n; i++) { const g = top ? Math.floor((v.getUint16(2 * i, true) * 255 + (top >> 1)) / top) : 0;
+      rgb[3 * i] = rgb[3 * i + 1] = rgb[3 * i + 2] = g; rgba[4 * i] = rgba[4 * i + 1] = rgba[4 * i + 2] = g; rgba[4 * i + 3] = 255; }
+    return { rgb, rgba, width, height, name: file.name };
+  }
+  const rgba = new Uint8ClampedArray(UTIF.toRGBA8(ifd));
   if (!width || !height || rgba.length !== width * height * 4) fail("This TIFF uses a format the page cannot read yet. Save it as PNG and try again.");
   for (let i = 0, j = 0; i < rgba.length; i += 4, j += 3) { rgb[j] = rgba[i]; rgb[j + 1] = rgba[i + 1]; rgb[j + 2] = rgba[i + 2]; rgba[i + 3] = 255; }
   return { rgb, rgba, width, height, name: file.name };

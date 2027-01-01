@@ -1,8 +1,9 @@
 """Writes the TIFF test set for drive_tiff.mjs (tiffs/ and tiffs/ref.json): 16 kinds of TIFF made from example 3,
-with the SHA-1 of the pixels the desktop app reads (keras.utils.load_img, i.e. Pillow) and of the file's own pixels
+with the SHA-1 of the pixels the desktop app reads (segmenteveryforam.load_image) and of the file's own pixels
 (tifffile; 16-bit reduced to its high byte). Needs Pillow, tifffile and imagecodecs; run with KERAS_BACKEND=torch."""
 import glob, hashlib, json, os
-import numpy as np, tifffile, keras
+import numpy as np, tifffile
+import segmenteveryforam as sef
 from PIL import Image
 
 os.makedirs("tiffs", exist_ok=True)
@@ -18,13 +19,16 @@ tifffile.imwrite("tiffs/lzw_predictor.tif", a, compression="lzw", predictor=True
 tifffile.imwrite("tiffs/lzw_pred_grey.tif", a[..., 0], compression="lzw", predictor=True)
 tifffile.imwrite("tiffs/lzw_pred_16.tif", a[..., 1].astype(np.uint16) * 257, compression="lzw", predictor=True)
 tifffile.imwrite("tiffs/grey16.tif", a[..., 1].astype(np.uint16) * 257)
+tifffile.imwrite("tiffs/grey12_in_16.tif", a[..., 1].astype(np.uint16) * 16)  # a 12-bit camera stored in 16 bits
+tifffile.imwrite("tiffs/grey16_bigendian.tif", a[..., 1].astype(np.uint16) * 200, byteorder=">")
+tifffile.imwrite("tiffs/rgb16.tif", a.astype(np.uint16) * 257)
 ref = {}
 for f in sorted(glob.glob("tiffs/*.tif")):
     name = os.path.basename(f)
-    px = np.array(keras.utils.load_img(f))
+    px = sef.load_image(f)
     t = np.array(Image.open(f).convert("RGB")) if name == "palette.tif" else tifffile.imread(f, key=0)
     if t.ndim == 2: t = np.repeat(t[..., None], 3, 2)
-    if t.dtype == np.uint16: t = (t >> 8).astype(np.uint8)
+    if t.dtype == np.uint16: t = (t >> 8).astype(np.uint8)  # the file's high byte, for reference
     if t.shape[-1] == 4: t = t[..., :3]
     ref[name] = {"sha": hashlib.sha1(px.tobytes()).hexdigest(), "file_sha": hashlib.sha1(np.ascontiguousarray(t).tobytes()).hexdigest()}
 json.dump(ref, open("tiffs/ref.json", "w"), indent=1)
